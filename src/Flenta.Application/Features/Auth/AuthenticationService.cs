@@ -17,11 +17,11 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
         return identityProvider.RegisterAsync(address.Value, password, name, codeChallenge, cancellationToken);
     }
 
-    public Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken)
+    public Task<AuthSession> LoginAsync(string phone, string password, CancellationToken cancellationToken)
     {
-        var address = EmailAddress.Create(email);
+        var number = PhoneNumber.Create(phone);
         RequireValue(password, "password", 128);
-        return identityProvider.LoginAsync(address.Value, password, cancellationToken);
+        return identityProvider.LoginAsync(number.Value, password, cancellationToken);
     }
 
     public Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken)

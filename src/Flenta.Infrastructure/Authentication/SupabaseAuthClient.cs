@@ -133,7 +133,9 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
 
     private static ApplicationFailureException MapError(HttpStatusCode status, string code) => code switch
     {
-        "email_not_confirmed" => new(FailureKind.Forbidden, "auth.email_not_confirmed", "Confirm your email before signing in."),
+        "email_not_confirmed"  => new(FailureKind.Forbidden, "auth.email_not_confirmed",  "Confirm your email before signing in."),
+        "phone_not_confirmed"  => new(FailureKind.Forbidden, "auth.phone_not_confirmed",  "Confirm your phone before signing in."),
+        "otp_disabled"         => new(FailureKind.Unavailable, "auth.phone_disabled", "Phone sign-in is not enabled."),
         "invalid_credentials" or "refresh_token_not_found" or "refresh_token_already_used" or "session_not_found" or "bad_jwt" =>
             new(FailureKind.Unauthorized, "auth.invalid_credentials", "Credentials or session are invalid. Sign in again."),
         "user_already_exists" or "email_exists" => new(FailureKind.Conflict, "auth.registration_failed", "Registration could not be completed."),

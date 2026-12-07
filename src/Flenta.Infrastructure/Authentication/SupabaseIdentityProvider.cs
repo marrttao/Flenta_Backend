@@ -17,8 +17,8 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
         return new RegistrationResult(true, null);
     }
 
-    public async Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken) =>
-        SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=password", new { email, password }, null, cancellationToken));
+    public async Task<AuthSession> LoginAsync(string phone, string password, CancellationToken cancellationToken) =>
+        SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=password", new { phone, password }, null, cancellationToken));
 
     public async Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken) =>
         SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=refresh_token", new { refresh_token = refreshToken }, null, cancellationToken));

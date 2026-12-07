@@ -20,7 +20,7 @@ public sealed class AuthController(AuthenticationService authentication, ICurren
 
     [AllowAnonymous, HttpPost("login")]
     public Task<AuthSession> Login(LoginRequest request, CancellationToken cancellationToken) =>
-        authentication.LoginAsync(request.Email, request.Password, cancellationToken);
+        authentication.LoginAsync(request.Phone, request.Password, cancellationToken);
 
     [AllowAnonymous, HttpPost("refresh")]
     public Task<AuthSession> Refresh(RefreshRequest request, CancellationToken cancellationToken) =>
@@ -59,7 +59,7 @@ public sealed record RegisterRequest(
     [Required, StringLength(128, MinimumLength = 12)] string Password,
     [Required, StringLength(100)] string DisplayName,
     [Required, StringLength(43, MinimumLength = 43)] string CodeChallenge);
-public sealed record LoginRequest([Required, StringLength(254)] string Email, [Required, StringLength(128)] string Password);
+public sealed record LoginRequest([Required, StringLength(20, MinimumLength = 10)] string Phone, [Required, StringLength(128)] string Password);
 public sealed record RefreshRequest([Required, StringLength(4096)] string RefreshToken);
 public sealed record ExchangeRequest([Required, StringLength(4096)] string Code, [Required, StringLength(128, MinimumLength = 43)] string CodeVerifier);
 public sealed record RecoveryRequest([Required, StringLength(254)] string Email, [Required, StringLength(43, MinimumLength = 43)] string CodeChallenge);
