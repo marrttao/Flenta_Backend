@@ -14,6 +14,9 @@ using Flenta.Infrastructure.Kyc;
 using Flenta.Application.Abstractions.Kyc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Flenta.Infrastructure.Telegram;
+using Flenta.Application.Abstractions.Telegram;
+
 
 namespace Flenta.Infrastructure;
 
@@ -60,13 +63,36 @@ public static class DependencyInjection
                 "Banking fee configuration is invalid.")
             .Validate(options => !options.Enabled || !string.IsNullOrWhiteSpace(options.ConnectionString)
                 && BankingOptions.ValidKey(options.CardEncryptionKey),
-                "Enabled banking requires a PostgreSQL connection and a base64-encoded 32-byte card encryption key.")
+            "Enabled banking requires a PostgreSQL connection and a base64-encoded 32-byte card encryption key.")
             .ValidateOnStart();
+
         services.AddDbContext<BankingDbContext>((provider, builder) =>
+            {
+             var connection = provider.GetRequiredService<IOptions<BankingOptions>>().Value.ConnectionString;
+             builder.UseNpgsql(string.IsNullOrWhiteSpace(connection) ? null : connection);
+            });
+
+        services.AddScoped<ITelegramLinkRepository, PostgresTelegramLinkRepository>();
+
+        services.AddOptions<TelegramOptions>()
+            .BindConfiguration("Telegram")
+            .Validate(options => !options.Enabled || options.Configured,
+            "Enabled Telegram integration requires a valid bot token and webhook secret.")
+            .ValidateOnStart();
+        services.AddHttpClient<TelegramBotClient>(client =>
         {
-            var connection = provider.GetRequiredService<IOptions<BankingOptions>>().Value.ConnectionString;
-            builder.UseNpgsql(string.IsNullOrWhiteSpace(connection) ? null : connection);
-        });
+            client.BaseAddress = new Uri("https://api.telegram.org/");
+             client.Timeout = TimeSpan.FromSeconds(15);
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        })
+        .ConfigurePrimaryHttpMessageHandler(() =>
+            new HttpClientHandler { AllowAutoRedirect = false })
+        .RemoveAllLoggers();
+
+        services.AddScoped<ITelegramBotClient>(provider =>
+            provider.GetRequiredService<TelegramBotClient>());
+
+        services.AddSingleton<ITelegramWebhookAuthenticator, TelegramWebhookAuthenticator>();
         services.AddScoped<PostgresBankingStore>();
         services.AddScoped<PostgresDesktopRepository>();
         services.AddScoped<PostgresDesktopBankingRepository>();

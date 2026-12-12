@@ -12,6 +12,11 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
     public DbSet<BankTransaction> Transactions => Set<BankTransaction>();
     public DbSet<LedgerEntry> Entries => Set<LedgerEntry>();
 
+
+    public DbSet<TelegramLink> TelegramLinks => Set<TelegramLink>();
+    public DbSet<TelegramLinkToken> TelegramLinkTokens => Set<TelegramLinkToken>();
+
+
     public DbSet<SavingsGoal> Goals => Set<SavingsGoal>();
     public DbSet<ExchangeQuote> Quotes => Set<ExchangeQuote>();
 
@@ -20,6 +25,7 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
         ConfigureKyc(model);
         ConfigureDesktop(model);
         ConfigureAdminWorkflow(model);
+        ConfigureTelegram(model);
         model.HasDefaultSchema("banking");
         var account = model.Entity<BankAccount>();
         account.ToTable("accounts", table =>

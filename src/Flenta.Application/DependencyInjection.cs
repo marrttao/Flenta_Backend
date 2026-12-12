@@ -7,6 +7,8 @@ using Flenta.Application.Features.Transactions;
 using Flenta.Application.Features.Finance;
 using Flenta.Application.Features.Kyc;
 using Flenta.Application.Abstractions.Kyc;
+using Flenta.Application.Features.Telegram;
+
 
 namespace Flenta.Application;
 
@@ -34,6 +36,10 @@ public static class DependencyInjection
         services.AddScoped<AnalyticsService>();
         services.AddScoped<KycService>();
         services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
+        services.AddScoped<KycService>();
+        services.AddScoped<TelegramLinkService>();
+        services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
+        services.AddScoped<TelegramUpdateHandler>();
         return services;
     }
 }
