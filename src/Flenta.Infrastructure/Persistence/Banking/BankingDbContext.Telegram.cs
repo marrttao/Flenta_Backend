@@ -1,0 +1,63 @@
+
+using Microsoft.EntityFrameworkCore;
+
+namespace Flenta.Infrastructure.Persistence.Banking;
+
+public sealed partial class BankingDbContext
+{
+    private static void ConfigureTelegram(ModelBuilder model)
+    {
+        var link = model.Entity<TelegramLink>();
+
+        link.ToTable("telegram_links", "banking");
+        link.HasKey(x => x.UserId);
+
+        link.Property(x => x.UserId)
+            .ValueGeneratedNever();
+
+        link.Property(x => x.TelegramUserId)
+            .IsRequired();
+
+        link.Property(x => x.ChatId)
+            .IsRequired();
+
+        link.Property(x => x.Username)
+            .HasMaxLength(64);
+
+        link.Property(x => x.LinkedAt)
+            .IsRequired();
+
+        link.HasIndex(x => x.TelegramUserId)
+            .IsUnique();
+
+        var token = model.Entity<TelegramLinkToken>();
+
+        token.ToTable("telegram_link_tokens", "banking");
+        token.HasKey(x => x.Id);
+
+        token.Property(x => x.Id)
+            .ValueGeneratedNever();
+
+        token.Property(x => x.UserId)
+            .IsRequired();
+
+        token.Property(x => x.TokenHash)
+            .HasMaxLength(64)
+            .IsRequired();
+
+        token.Property(x => x.CreatedAt)
+            .IsRequired();
+
+        token.Property(x => x.ExpiresAt)
+            .IsRequired();
+
+        token.Property(x => x.PendingTelegramUserId);
+
+        token.Property(x => x.PendingChatId);
+
+        token.HasIndex(x => x.TokenHash)
+            .IsUnique();
+
+        token.HasIndex(x => new { x.UserId, x.CreatedAt });
+    }
+}

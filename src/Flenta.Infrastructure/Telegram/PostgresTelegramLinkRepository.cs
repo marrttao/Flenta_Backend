@@ -1,0 +1,371 @@
+
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using Flenta.Application.Abstractions.Telegram;
+using Flenta.Application.Features.Auth;
+using Flenta.Infrastructure.Persistence.Banking;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Flenta.Infrastructure.Telegram;
+
+internal sealed class PostgresTelegramLinkRepository(
+    BankingDbContext db) : ITelegramLinkRepository
+{
+    public Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
+        Guid userId,
+        string tokenHash,
+        DateTimeOffset createdAt,
+        DateTimeOffset expiresAt,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+            throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+
+        if (string.IsNullOrWhiteSpace(tokenHash) || tokenHash.Length != 64)
+            throw new ArgumentException("Token hash must contain 64 characters.", nameof(tokenHash));
+
+        if (expiresAt <= createdAt)
+            throw new ArgumentException("Token expiration must be after creation.");
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+
+            var alreadyLinked = await db.TelegramLinks
+                .AnyAsync(x => x.UserId == userId, cancellationToken);
+
+            if (alreadyLinked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkTokenCreationResult.UserAlreadyLinked;
+            }
+
+            var previousTokens = await db.TelegramLinkTokens
+                .Where(x => x.UserId == userId && x.ConsumedAt == null)
+                .ToListAsync(cancellationToken);
+
+            db.TelegramLinkTokens.RemoveRange(previousTokens);
+
+            db.TelegramLinkTokens.Add(new TelegramLinkToken(
+                Guid.NewGuid(),
+                userId,
+                tokenHash,
+                createdAt,
+                expiresAt));
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return TelegramLinkTokenCreationResult.Created;
+        });
+    }
+
+    public Task<TelegramLinkTokenReservationResult> ReserveLinkTokenAsync(
+        string tokenHash,
+        long telegramUserId,
+        long chatId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (telegramUserId <= 0 || chatId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"token:{tokenHash}", cancellationToken);
+            await AcquireLockAsync($"telegram:{telegramUserId}", cancellationToken);
+
+            var token = await db.TelegramLinkTokens
+                .FirstOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+
+            if (token is null ||
+                token.ConsumedAt.HasValue ||
+                token.ExpiresAt <= now)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkTokenReservationResult.InvalidOrExpired;
+            }
+
+            if (token.PendingTelegramUserId.HasValue ||
+                token.PendingChatId.HasValue)
+            {
+                var sameReservation =
+                    token.PendingTelegramUserId == telegramUserId &&
+                    token.PendingChatId == chatId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return sameReservation
+                    ? TelegramLinkTokenReservationResult.Reserved
+                    : TelegramLinkTokenReservationResult.AlreadyReserved;
+            }
+
+            var anotherReservationExists = await db.TelegramLinkTokens
+                .AnyAsync(x =>
+                    x.Id != token.Id &&
+                    x.PendingTelegramUserId == telegramUserId &&
+                    x.ConsumedAt == null &&
+                    x.ExpiresAt > now,
+                    cancellationToken);
+
+            if (anotherReservationExists)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkTokenReservationResult.AlreadyReserved;
+            }
+
+            token.Reserve(telegramUserId, chatId);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return TelegramLinkTokenReservationResult.Reserved;
+        });
+    }
+
+    public Task<TelegramLinkCompletionResult> CompleteLinkAsync(
+        string tokenHash,
+        long telegramUserId,
+        long chatId,
+        string? username,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (telegramUserId <= 0 || chatId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"token:{tokenHash}", cancellationToken);
+
+            var token = await db.TelegramLinkTokens
+                .FirstOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+
+            if (token is null ||
+                token.ConsumedAt.HasValue ||
+                token.ExpiresAt <= now)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.InvalidOrExpired;
+            }
+
+            if (token.PendingTelegramUserId != telegramUserId ||
+                token.PendingChatId != chatId)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.ReservationMismatch;
+            }
+
+            await AcquireLockAsync($"user:{token.UserId:N}", cancellationToken);
+            await AcquireLockAsync($"telegram:{telegramUserId}", cancellationToken);
+
+            var userAlreadyLinked = await db.TelegramLinks
+                .AnyAsync(x => x.UserId == token.UserId, cancellationToken);
+
+            if (userAlreadyLinked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.UserAlreadyLinked;
+            }
+
+            var telegramAlreadyLinked = await db.TelegramLinks
+                .AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken);
+
+            if (telegramAlreadyLinked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
+            }
+
+            var safeUsername = NormalizeUsername(username);
+
+            db.TelegramLinks.Add(new TelegramLink(
+                token.UserId,
+                telegramUserId,
+                chatId,
+                safeUsername,
+                now));
+
+            token.Consume(now);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return TelegramLinkCompletionResult.Linked;
+        });
+    }
+
+    public Task<TelegramLinkCompletionResult> CompleteReservedLinkAsync(
+        long telegramUserId,
+        long chatId,
+        string? username,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (telegramUserId <= 0 || chatId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            var candidates = await db.TelegramLinkTokens
+                .Where(x =>
+                    x.PendingTelegramUserId == telegramUserId &&
+                    x.PendingChatId == chatId &&
+                    x.ConsumedAt == null &&
+                    x.ExpiresAt > now)
+                .ToListAsync(cancellationToken);
+
+            if (candidates.Count != 1)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.InvalidOrExpired;
+            }
+
+            var tokenId = candidates[0].Id;
+            var tokenHash = candidates[0].TokenHash;
+
+            await AcquireLockAsync($"token:{tokenHash}", cancellationToken);
+
+            var token = await db.TelegramLinkTokens
+                .FirstOrDefaultAsync(x => x.Id == tokenId, cancellationToken);
+
+            if (token is null ||
+                token.ConsumedAt.HasValue ||
+                token.ExpiresAt <= now ||
+                token.PendingTelegramUserId != telegramUserId ||
+                token.PendingChatId != chatId)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.InvalidOrExpired;
+            }
+
+            await AcquireLockAsync($"user:{token.UserId:N}", cancellationToken);
+            await AcquireLockAsync($"telegram:{telegramUserId}", cancellationToken);
+
+            var activeReservations = await db.TelegramLinkTokens
+                .Where(x =>
+                    x.PendingTelegramUserId == telegramUserId &&
+                    x.PendingChatId == chatId &&
+                    x.ConsumedAt == null &&
+                    x.ExpiresAt > now)
+                .Select(x => x.Id)
+                .ToListAsync(cancellationToken);
+
+            if (activeReservations.Count != 1 ||
+                activeReservations[0] != token.Id)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.InvalidOrExpired;
+            }
+
+            var userAlreadyLinked = await db.TelegramLinks
+                .AnyAsync(x => x.UserId == token.UserId, cancellationToken);
+
+            if (userAlreadyLinked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.UserAlreadyLinked;
+            }
+
+            var telegramAlreadyLinked = await db.TelegramLinks
+                .AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken);
+
+            if (telegramAlreadyLinked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
+            }
+
+            db.TelegramLinks.Add(new TelegramLink(
+                token.UserId,
+                telegramUserId,
+                chatId,
+                NormalizeUsername(username),
+                now));
+
+            token.Consume(now);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return TelegramLinkCompletionResult.Linked;
+        });
+    }
+
+    private static string? NormalizeUsername(string? username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+            return null;
+
+        var normalized = username.Trim();
+
+        return normalized.Length <= 64
+            ? normalized
+            : normalized[..64];
+    }
+
+    private async Task AcquireLockAsync(
+        string key,
+        CancellationToken cancellationToken)
+    {
+        var hash = SHA256.HashData(
+            Encoding.UTF8.GetBytes($"flenta:telegram:{key}"));
+
+        try
+        {
+            var lockId = BinaryPrimitives.ReadInt64BigEndian(hash);
+
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({lockId})",
+                cancellationToken);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(hash);
+        }
+    }
+
+    private async Task<T> StorageAsync<T>(Func<Task<T>> action)
+    {
+        if (string.IsNullOrWhiteSpace(db.Database.GetConnectionString()))
+        {
+            throw new ApplicationFailureException(
+                FailureKind.Unavailable,
+                "telegram.storage_not_configured",
+                "Telegram storage is not configured.");
+        }
+
+        try
+        {
+            return await action();
+        }
+        catch (ApplicationFailureException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (
+            exception is NpgsqlException or
+            DbUpdateException or
+            TimeoutException)
+        {
+            throw new ApplicationFailureException(
+                FailureKind.Unavailable,
+                "telegram.storage_unavailable",
+                "Telegram storage is temporarily unavailable.");
+        }
+    }
+}
