@@ -77,8 +77,14 @@ public sealed class TelegramBotClient(
             cancellationToken);
 
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                "Telegram Bot API returned an unsuccessful HTTP status.");
+        {
+        var errorBody = await response.Content.ReadAsStringAsync(
+           cancellationToken);
+
+        throw new HttpRequestException(
+            $"Telegram Bot API returned HTTP {(int)response.StatusCode} " +
+           $"{response.StatusCode}: {errorBody}");
+        }
 
         await using var stream =
             await response.Content.ReadAsStreamAsync(cancellationToken);
