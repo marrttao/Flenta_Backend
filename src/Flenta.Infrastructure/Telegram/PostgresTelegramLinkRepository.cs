@@ -306,6 +306,86 @@ internal sealed class PostgresTelegramLinkRepository(
         });
     }
 
+    public Task<bool> TryAcquireUpdateAsync(
+        long updateId,
+        DateTimeOffset now,
+        DateTimeOffset leaseExpiresAt,
+        CancellationToken cancellationToken)
+    {
+        if (updateId < 0)
+            throw new ArgumentOutOfRangeException(nameof(updateId));
+
+        if (leaseExpiresAt <= now)
+            throw new ArgumentException("Lease expiration must be after now.");
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"update:{updateId}", cancellationToken);
+
+            var existing = await db.TelegramProcessedUpdates
+                .FirstOrDefaultAsync(
+                    x => x.UpdateId == updateId,
+                    cancellationToken);
+
+            if (existing is not null)
+            {
+                if (existing.ProcessedAt.HasValue ||
+                    existing.LeaseExpiresAt > now)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                    return false;
+                }
+
+                existing.RenewLease(leaseExpiresAt);
+            }
+            else
+            {
+                db.TelegramProcessedUpdates.Add(
+                    new TelegramProcessedUpdate(updateId, leaseExpiresAt));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return true;
+        });
+    }
+
+    public Task MarkUpdateProcessedAsync(
+        long updateId,
+        DateTimeOffset processedAt,
+        CancellationToken cancellationToken)
+    {
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"update:{updateId}", cancellationToken);
+
+            var update = await db.TelegramProcessedUpdates
+                .FirstOrDefaultAsync(
+                    x => x.UpdateId == updateId,
+                    cancellationToken);
+
+            if (update is null)
+            {
+                throw new InvalidOperationException(
+                    "Telegram update reservation was not found.");
+            }
+
+            update.MarkProcessed(processedAt);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return true;
+        });
+    }
+
     private static string? NormalizeUsername(string? username)
     {
         if (string.IsNullOrWhiteSpace(username))

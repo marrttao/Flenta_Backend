@@ -59,5 +59,19 @@ public sealed partial class BankingDbContext
             .IsUnique();
 
         token.HasIndex(x => new { x.UserId, x.CreatedAt });
+        var processedUpdate = model.Entity<TelegramProcessedUpdate>();
+
+        processedUpdate.ToTable("telegram_processed_updates", "banking");
+        processedUpdate.HasKey(x => x.UpdateId);
+
+        processedUpdate.Property(x => x.UpdateId)
+            .ValueGeneratedNever();
+
+        processedUpdate.Property(x => x.LeaseExpiresAt)
+             .IsRequired();
+
+        processedUpdate.Property(x => x.ProcessedAt);
+
+        processedUpdate.HasIndex(x => x.LeaseExpiresAt);
     }
 }

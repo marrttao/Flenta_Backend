@@ -53,4 +53,15 @@ public interface ITelegramLinkRepository
         string? username,
         DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    Task<bool> TryAcquireUpdateAsync(
+        long updateId,
+        DateTimeOffset now,
+        DateTimeOffset leaseExpiresAt,
+        CancellationToken cancellationToken);
+
+    Task MarkUpdateProcessedAsync(
+        long updateId,
+        DateTimeOffset processedAt,
+        CancellationToken cancellationToken);
 }
