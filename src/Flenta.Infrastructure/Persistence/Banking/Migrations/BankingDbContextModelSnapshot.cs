@@ -1029,6 +1029,24 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                     b.ToTable("telegram_link_tokens", "banking");
                 });
 
+            modelBuilder.Entity("Flenta.Infrastructure.Persistence.Banking.TelegramProcessedUpdate", b =>
+                {
+                    b.Property<long>("UpdateId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("LeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UpdateId");
+
+                    b.HasIndex("LeaseExpiresAt");
+
+                    b.ToTable("telegram_processed_updates", "banking");
+                });
+
             modelBuilder.Entity("Flenta.Domain.Entities.AdminAudit", b =>
                 {
                     b.HasOne("Flenta.Domain.Entities.BankTransaction", null)

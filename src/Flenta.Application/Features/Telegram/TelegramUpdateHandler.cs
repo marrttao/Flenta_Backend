@@ -11,7 +11,36 @@ public sealed class TelegramUpdateHandler(
     ITelegramBotClient bot,
     IClock clock)
 {
+    private static readonly TimeSpan UpdateLeaseDuration =
+        TimeSpan.FromMinutes(2);
+
     public async Task HandleAsync(
+        TelegramUpdate update,
+        CancellationToken ct)
+    {
+        if (update.UpdateId < 0)
+            return;
+
+        var now = clock.UtcNow;
+
+        var acquired = await repository.TryAcquireUpdateAsync(
+            update.UpdateId,
+            now,
+            now.Add(UpdateLeaseDuration),
+            ct);
+
+        if (!acquired)
+            return;
+
+        await HandleMessageAsync(update, ct);
+
+        await repository.MarkUpdateProcessedAsync(
+            update.UpdateId,
+            clock.UtcNow,
+            ct);
+    }
+
+    private async Task HandleMessageAsync(
         TelegramUpdate update,
         CancellationToken ct)
     {
@@ -20,7 +49,10 @@ public sealed class TelegramUpdateHandler(
         if (message?.From is null || message.Chat is null)
             return;
 
-        if (!string.Equals(message.Chat.Type, "private", StringComparison.Ordinal))
+        if (!string.Equals(
+            message.Chat.Type,
+            "private",
+            StringComparison.Ordinal))
             return;
 
         var telegramUserId = message.From.Id;
@@ -82,7 +114,7 @@ public sealed class TelegramUpdateHandler(
         {
             await bot.SendTextMessageAsync(
                 chatId,
-                "The link is invalid. Create a new link in the Flenta app..",
+                "The link is invalid. Create a new link in the Flenta app.",
                 ct);
 
             return;
@@ -158,12 +190,6 @@ public sealed class TelegramUpdateHandler(
                 break;
 
             case TelegramLinkCompletionResult.TelegramAccountAlreadyLinked:
-                await bot.SendTextMessageAsync(
-                    chatId,
-                    "Another Telegram account is already linked to your Flenta account.",
-                    ct);
-                break;
-
             case TelegramLinkCompletionResult.UserAlreadyLinked:
                 await bot.SendTextMessageAsync(
                     chatId,
