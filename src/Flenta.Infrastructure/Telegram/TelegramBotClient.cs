@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+﻿using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Flenta.Application.Abstractions.Telegram;
@@ -64,7 +64,7 @@ public sealed class TelegramBotClient(
 
         var requestUri = new Uri(
             httpClient.BaseAddress!,
-            $"bot{settings.BotToken}/sendMessage");
+            $"/bot{settings.BotToken}/sendMessage");
 
         using var response = await httpClient.PostAsJsonAsync(
             requestUri,
