@@ -5,15 +5,23 @@ namespace Flenta.Domain.Entities;
 
 public sealed class UserProfile : Entity
 {
-    public UserProfile(Guid id, EmailAddress email, string displayName, bool emailConfirmed, bool isAdmin = false, bool mfaEnabled = false, bool mfaVerified = false) : base(id)
+    public UserProfile(Guid id, EmailAddress? email, string displayName, bool emailConfirmed, bool isAdmin = false, bool mfaEnabled = false, bool mfaVerified = false,
+        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null) : base(id)
     {
         Email = email;
-        EmailConfirmed = emailConfirmed;
+        EmailConfirmed = email != null && emailConfirmed;
+        Phone = phone;
+        PhoneConfirmed = phone != null && phoneConfirmed;
+        ContactPhone = contactPhone;
         IsAdmin = isAdmin; MfaEnabled = mfaEnabled; MfaVerified = mfaVerified;
         Rename(displayName);
     }
 
-    public EmailAddress Email { get; }
+    public string? Phone { get; }
+    public bool PhoneConfirmed { get; }
+    public string? ContactPhone { get; }
+    public bool IdentityConfirmed => EmailConfirmed || (Email == null && PhoneConfirmed);
+    public EmailAddress? Email { get; }
     public bool EmailConfirmed { get; }
     public bool IsAdmin { get; }
     public bool MfaEnabled { get; }

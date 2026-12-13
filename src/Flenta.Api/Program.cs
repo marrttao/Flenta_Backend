@@ -4,6 +4,7 @@ using Flenta.Infrastructure;
 using Flenta.Infrastructure.Kyc;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddInMemoryCollection(Flenta.Infrastructure.Configuration.LocalEnvironment.Read(builder.Environment.ContentRootPath));
 
 builder.Services
     .AddApplication()

@@ -10,7 +10,11 @@ using Flenta.Domain.ValueObjects;
 namespace Flenta.Application.Features.Admin;
 
 public sealed record AdminAccount(Guid Id, string Currency, decimal Balance, string? Iban, bool Blocked);
-public sealed record AdminClientDetail(AdminClient Client, string Phone, bool Blocked, bool CardsFrozen, IReadOnlyList<AdminAccount> Accounts, IReadOnlyList<AdminAuditResponse> Audit, Flenta.Application.Abstractions.Kyc.KycIdentityData? Identity = null);
+public sealed record AdminCard(Guid Id, Guid AccountId, string MaskedNumber, string Status, bool IndividuallyFrozen)
+{
+    public static AdminCard From(VirtualCard card) => new(card.Id, card.AccountId, card.MaskedNumber, card.Status.ToString(), card.IndividuallyFrozen);
+}
+public sealed record AdminClientDetail(AdminClient Client, string Phone, bool Blocked, bool CardsFrozen, IReadOnlyList<AdminAccount> Accounts, IReadOnlyList<AdminAuditResponse> Audit, Flenta.Application.Abstractions.Kyc.KycIdentityData? Identity = null, IReadOnlyList<AdminCard>? Cards = null);
 public sealed record AdminAuditResponse(Guid Id, Guid ActorId, string Action, string Reason, Guid? TransactionId, DateTimeOffset CreatedAt);
 public sealed record AdminTransactionPage(IReadOnlyList<AdminTransaction> Items, int Total, int Page, DateOnly? Date = null, int TransactionsForDay = 0, int CompletedForDay = 0, int AttentionForDay = 0);
 public sealed record AdminKycItem(Guid Id, Guid OwnerId, string DisplayName, string? Email, string Status, string Provider, int Attempt, bool Sandbox, DateTimeOffset CreatedAt, bool? ManualDecision, string? TaxNumber = null);
@@ -60,7 +64,7 @@ public sealed class AdminWorkflowService(IAdminWorkflowRepository repository, IB
         access.RequireAccess();
         if (string.IsNullOrEmpty(password) || password.Length > 128) throw new DomainValidationException("auth.password_required", "Confirm your password.");
         AuthSession confirmation;
-        try { confirmation = await identity.LoginAsync(user.Profile.Email.Value, password, ct); }
+        try { confirmation = await identity.LoginAsync(user.Profile.Email!.Value, password, ct); }
         catch (ApplicationFailureException e) when (e.Kind == FailureKind.Unauthorized) { throw new ApplicationFailureException(FailureKind.Forbidden, "admin.confirmation_failed", "Password confirmation failed."); }
         await identity.LogoutAsync(confirmation.AccessToken, ct);
         if (confirmation.User.Id != user.Profile.Id || !confirmation.User.IsAdmin || !confirmation.User.EmailConfirmed)
@@ -73,10 +77,12 @@ public sealed class AdminWorkflowService(IAdminWorkflowRepository repository, IB
         if (existing.Fingerprint != fingerprint) throw new ApplicationFailureException(FailureKind.Conflict, "transaction.key_reused", "The request key was used for another action.");
         return true;
     }
-    public async Task<AdminClientDetail> ControlsAsync(Guid owner, bool blocked, bool frozen, string reason, string password, Guid key, CancellationToken ct)
+    public async Task<AdminClientDetail> ControlsAsync(Guid owner, bool? blockUser, bool? freezeCards, string reason, string password, Guid key, CancellationToken ct)
     {
         FinanceOperation.RequireKey(key); await ConfirmAsync(password, ct);
-        var fingerprint = FinanceOperation.Fingerprint($"Control|{owner:N}|{blocked}|{frozen}|{reason.Trim()}");
+        if (blockUser is null && freezeCards is null)
+            throw new DomainValidationException("admin.control_required", "Select an account or card restriction.");
+        var fingerprint = FinanceOperation.Fingerprint($"Control|{owner:N}|{blockUser}|{freezeCards}|{reason.Trim()}");
         var detail = await repository.ClientAsync(owner, ct);
         return await work.ExecuteAsync(user.Profile.Id, key, async token =>
         {
@@ -86,16 +92,39 @@ public sealed class AdminWorkflowService(IAdminWorkflowRepository repository, IB
             // Serialize account creation and controls for the same client.
             var control = await repository.ControlAsync(owner, true, token);
             if (control is null) { control = new ClientControl(owner); repository.Add(control); }
+            var blocked = blockUser ?? control.Blocked;
+            var frozen = freezeCards ?? control.CardsFrozen;
+            var loginChanged = blocked != control.Blocked;
             control.Update(blocked, frozen, clock.UtcNow);
             var cards = await repository.ClientCardsAsync(owner, token);
             var accounts = await repository.ClientAccountsAsync(owner, token);
             foreach (var account in await bank.LockAccountsAsync(accounts.Select(a => a.Id).ToArray(), token)) account.SetBlocked(blocked);
             foreach (var card in cards) card.SetAdminFrozen(frozen);
             repository.Add(audit);
+            if (loginChanged) await repository.SetLoginBlockAsync(owner, blocked, token);
             return new AdminClientDetail(detail.Client, detail.Phone, blocked, frozen,
-                accounts.Select(a => new AdminAccount(a.Id, a.CurrencyCode, a.BalanceMinorUnits / 100m, a.Iban, blocked)).ToArray(), [Map(audit)]);
+                accounts.Select(a => new AdminAccount(a.Id, a.CurrencyCode, a.BalanceMinorUnits / 100m, a.Iban, blocked)).ToArray(), [Map(audit)], detail.Identity, cards.Select(AdminCard.From).ToArray());
         }, ct);
     }
+    public async Task<bool> FreezeCardAsync(Guid owner, Guid cardId, bool frozen, string reason, string password, Guid key, CancellationToken ct)
+    {
+        FinanceOperation.RequireKey(key);
+        await ConfirmAsync(password, ct);
+        if (owner == user.Profile.Id) throw new DomainValidationException("admin.self_change", "You cannot restrict your own account.");
+        var fingerprint = FinanceOperation.Fingerprint($"CardControl|{owner:N}|{cardId:N}|{frozen}|{reason.Trim()}");
+        return await work.ExecuteAsync(user.Profile.Id, key, async token =>
+        {
+            if (await ExistingAsync(key, fingerprint, token)) return true;
+            await repository.ControlAsync(owner, true, token);
+            var card = await bank.OwnedCardAsync(owner, cardId, true, token)
+                ?? throw new ApplicationFailureException(FailureKind.NotFound, "card.not_found", "Card not found.");
+            card.SetIndividualFreeze(frozen);
+            var action = (frozen ? "CardFrozen " : "CardUnfrozen ") + card.MaskedNumber;
+            repository.Add(new AdminAudit(user.Profile.Id, owner, key, action, reason, fingerprint, clock.UtcNow));
+            return true;
+        }, ct);
+    }
+
     public async Task<TransactionResponse> AdjustAsync(Guid owner, Guid accountId, decimal value, bool credit, string reason, string password, Guid key, CancellationToken ct)
     {
         FinanceOperation.RequireKey(key); var amount = Money.FromDecimal(value); amount.RequirePositive(); await ConfirmAsync(password, ct);

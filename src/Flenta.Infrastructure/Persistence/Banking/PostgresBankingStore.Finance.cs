@@ -10,7 +10,8 @@ internal sealed partial class PostgresBankingStore
 {
     public async Task<IReadOnlyList<BankTransaction>> CashbackAsync(Guid owner, int offset, int limit, CancellationToken ct) =>
         await ReadAsync(() => db.Transactions.AsNoTracking().Where(t => t.InitiatorId == owner && t.Kind == TransactionKind.Purchase
-            && t.Status == TransactionStatus.Completed && t.CashbackMinorUnits > 0)
+            && t.Status == TransactionStatus.Completed && t.CashbackMinorUnits > 0
+            && !db.AdminAudit.Any(a => a.RelatedTransactionId == t.Id && a.Action == "TransactionCompensation"))
             .OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Skip(offset).Take(limit).ToListAsync(ct));
 
     public async Task<IReadOnlyList<SavingsGoal>> GoalsAsync(Guid owner, CancellationToken ct) =>
@@ -36,7 +37,9 @@ internal sealed partial class PostgresBankingStore
         {
             await using var snapshot = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
             var result = new List<CurrencyAnalytics>();
-            var period = db.Transactions.AsNoTracking().Where(t => t.Status == TransactionStatus.Completed && t.CreatedAt >= from && t.CreatedAt < until);
+            var period = db.Transactions.AsNoTracking().Where(t => t.Status == TransactionStatus.Completed && t.CreatedAt >= from && t.CreatedAt < until
+                && t.Kind != TransactionKind.Compensation
+                && !db.AdminAudit.Any(a => a.RelatedTransactionId == t.Id && a.Action == "TransactionCompensation"));
             foreach (var currency in Currency.Supported)
             {
                 var balances = await db.Accounts.Where(a => a.OwnerId == owner && a.CurrencyCode == currency)
@@ -44,7 +47,8 @@ internal sealed partial class PostgresBankingStore
                 var own = await period.Where(t => t.InitiatorId == owner && t.CurrencyCode == currency).GroupBy(_ => 1).Select(g => new
                 {
                     TopUps = g.Sum(t => t.Kind == TransactionKind.TopUp ? (decimal)t.AmountMinorUnits : 0),
-                    Purchases = g.Sum(t => t.Kind == TransactionKind.Purchase ? (decimal)t.AmountMinorUnits : 0),
+                    Spending = g.Sum(t => t.Kind == TransactionKind.Purchase || t.Kind == TransactionKind.MobileTopUp
+                        || t.Kind == TransactionKind.LoanRepayment || t.Kind == TransactionKind.CashWithdrawal ? (decimal)t.AmountMinorUnits : 0),
                     Fees = g.Sum(t => (decimal)t.FeeMinorUnits),
                     Cashback = g.Sum(t => (decimal)t.CashbackMinorUnits),
                     Deposits = g.Sum(t => (t.Kind == TransactionKind.SavingsDeposit ? (decimal)t.AmountMinorUnits : 0) + t.SavedMinorUnits),
@@ -55,7 +59,7 @@ internal sealed partial class PostgresBankingStore
                 var transfers = from t in period
                     join source in db.Accounts on t.SourceAccountId equals source.Id
                     join destination in db.Accounts on t.DestinationAccountId equals destination.Id
-                    where t.CurrencyCode == currency && (t.Kind == TransactionKind.InternalTransfer || t.Kind == TransactionKind.IbanTransfer)
+                    where t.CurrencyCode == currency && (t.Kind == TransactionKind.InternalTransfer || t.Kind == TransactionKind.IbanTransfer || t.Kind == TransactionKind.CardTransfer)
                     select new { t.AmountMinorUnits, SourceOwner = source.OwnerId, DestinationOwner = destination.OwnerId };
                 var income = await transfers.Where(t => t.DestinationOwner == owner && t.SourceOwner != owner).SumAsync(t => (decimal)t.AmountMinorUnits, ct);
                 var expenses = await transfers.Where(t => t.SourceOwner == owner && t.DestinationOwner != owner).SumAsync(t => (decimal)t.AmountMinorUnits, ct);
@@ -64,7 +68,7 @@ internal sealed partial class PostgresBankingStore
                 result.Add(new CurrencyAnalytics(currency,
                     balances.Where(b => b.Kind == AccountKind.Customer).Sum(b => b.Balance) / 100m,
                     balances.Where(b => b.Kind == AccountKind.Savings).Sum(b => b.Balance) / 100m,
-                    ((own?.TopUps ?? 0) + income) / 100m, ((own?.Purchases ?? 0) + expenses) / 100m,
+                    ((own?.TopUps ?? 0) + income) / 100m, ((own?.Spending ?? 0) + expenses) / 100m,
                     (own?.Fees ?? 0) / 100m, (own?.Cashback ?? 0) / 100m, (own?.Deposits ?? 0) / 100m,
                     (own?.Withdrawals ?? 0) / 100m, (own?.ExchangedOut ?? 0) / 100m, exchangedIn / 100m, own?.Count ?? 0));
             }

@@ -18,10 +18,12 @@ public sealed class FinanceController(ExchangeService exchange, PurchaseService 
         exchange.QuoteAsync(request.SourceAccountId, request.DestinationAccountId, request.Amount, ct);
 
     [HttpPost("exchanges")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Exchange(ConfirmExchangeRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         exchange.ExchangeAsync(request.QuoteId, key, ct);
 
     [HttpPost("purchases")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Purchase(PurchaseRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         purchases.PayAsync(request.CardId, request.Amount, key, ct, request.Channel);
 

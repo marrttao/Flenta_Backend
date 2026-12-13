@@ -32,6 +32,8 @@ public static class DependencyInjection
         services.AddHttpClient<SupabaseAuthClient>(client => { client.Timeout = TimeSpan.FromSeconds(15); client.MaxResponseContentBufferSize = 1024 * 1024; })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+        services.AddScoped<ISessionRegistry, PostgresSessionRegistry>();
+        services.AddScoped<IPhoneProvider, SupabasePhoneProvider>();
         services.AddScoped<IIdentityProvider, SupabaseIdentityProvider>();
         services.AddScoped<ISecondFactorProvider, SupabaseSecondFactorProvider>();
         services.AddScoped<IUserProfileRepository, SupabaseUserProfileRepository>();

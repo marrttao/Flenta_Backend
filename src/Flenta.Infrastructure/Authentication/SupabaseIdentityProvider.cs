@@ -5,10 +5,10 @@ namespace Flenta.Infrastructure.Authentication;
 
 internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIdentityProvider
 {
-    public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken)
+    public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null)
     {
         var result = await client.SendAsync(HttpMethod.Post, "signup?redirect_to=" + Uri.EscapeDataString(client.RedirectTo("/auth/confirm-email")),
-            new { email, password, data = new { display_name = displayName }, code_challenge = codeChallenge, code_challenge_method = "s256" }, null, cancellationToken);
+            new { email, password, data = new { display_name = displayName, contact_phone = contactPhone }, code_challenge = codeChallenge, code_challenge_method = "s256" }, null, cancellationToken);
         if (result.ValueKind != System.Text.Json.JsonValueKind.Object) throw SupabaseAuthClient.Unavailable();
         if (result.TryGetProperty("access_token", out var token)
             && token.ValueKind != System.Text.Json.JsonValueKind.Null)
@@ -18,7 +18,7 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
     }
 
     public async Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken) =>
-        SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=password", new { email, password }, null, cancellationToken));
+        SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=password", email.StartsWith('+') ? new { phone = email, password } : new { email, password }, null, cancellationToken));
 
     public async Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken) =>
         SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=refresh_token", new { refresh_token = refreshToken }, null, cancellationToken));

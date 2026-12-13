@@ -17,19 +17,26 @@ public sealed class AdminWorkflowController(AdminWorkflowService service) : Cont
     public Task<bool> Notify(AdminNotificationRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.NotifyAsync(request.OwnerId, request.Title, request.Body, request.Reason, request.Password, key, ct);
     [HttpPost("transactions/{id:guid}/actions"), EnableRateLimiting("auth")]
+    [Configuration.FinancialOtp]
     public Task<bool> TransactionAction(Guid id, AdminTransactionActionRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.TransactionActionAsync(id, request.Compensate, request.Reason, request.Password, key, ct);
+    [HttpPost("clients/{id:guid}/cards/{cardId:guid}/controls"), EnableRateLimiting("auth")]
+    public Task<bool> CardControl(Guid id, Guid cardId, AdminCardControlRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
+        service.FreezeCardAsync(id, cardId, request.Frozen, request.Reason, request.Password, key, ct);
+
     [HttpPost("clients/{id:guid}/controls"), EnableRateLimiting("auth")]
     public Task<AdminClientDetail> Controls(Guid id, AdminControlsRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.ControlsAsync(id, request.Blocked, request.CardsFrozen, request.Reason, request.Password, key, ct);
     [HttpPost("clients/{id:guid}/adjustments"), EnableRateLimiting("auth")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Adjust(Guid id, AdminAdjustmentRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.AdjustAsync(id, request.AccountId, request.Amount, request.Credit, request.Reason, request.Password, key, ct);
     [HttpPost("kyc/{id:guid}/reviews"), EnableRateLimiting("auth")]
     public Task<bool> Review(Guid id, AdminReviewRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.ReviewAsync(id, request.Approved, request.Reason, request.Password, key, ct);
 }
-public sealed record AdminControlsRequest(bool Blocked, bool CardsFrozen, [Required, StringLength(1000, MinimumLength = 5)] string Reason, [Required, StringLength(128)] string Password);
+public sealed record AdminCardControlRequest([property: System.Text.Json.Serialization.JsonRequired] bool Frozen, [Required, StringLength(1000, MinimumLength = 5)] string Reason, [Required, StringLength(128)] string Password);
+public sealed record AdminControlsRequest(bool? Blocked, bool? CardsFrozen, [Required, StringLength(1000, MinimumLength = 5)] string Reason, [Required, StringLength(128)] string Password);
 public sealed record AdminAdjustmentRequest(Guid AccountId, decimal Amount, bool Credit, [Required, StringLength(1000, MinimumLength = 5)] string Reason, [Required, StringLength(128)] string Password);
 public sealed record AdminReviewRequest(bool Approved, [Required, StringLength(1000, MinimumLength = 5)] string Reason, [Required, StringLength(128)] string Password);
 

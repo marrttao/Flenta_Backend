@@ -12,7 +12,8 @@ public static class ApiServiceCollectionExtensions
 {
     public static IServiceCollection AddApi(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddControllers();
+        services.AddControllers(options => options.Filters.Add<SessionFilter>());
+        services.AddSingleton<Flenta.Application.Features.Auth.OperationCodes>();
         services.AddOpenApi();
         services.AddHealthChecks();
         services.AddHttpContextAccessor();
@@ -49,6 +50,9 @@ public static class ApiServiceCollectionExtensions
                     QueueLimit = 0,
                     AutoReplenishment = true
                 }));
+            options.AddPolicy("sessions", context => RateLimitPartition.GetFixedWindowLimiter(
+                "sessions:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
             options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions

@@ -97,9 +97,14 @@ public sealed partial class PostgresApiTests : IAsyncLifetime
 
     private static async Task<HttpResponseMessage> Send(HttpClient client, string path, object body, Guid? key = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
-        request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
-        return await client.SendAsync(request);
+        var operationKey = key ?? Guid.NewGuid();
+        var response = await Raw(client, path, body, operationKey);
+        if (response.StatusCode != HttpStatusCode.PreconditionRequired) return response;
+        using (response)
+        {
+            var challenge = (await response.Content.ReadFromJsonAsync<CodeEnvelope>())!.Challenge;
+            return await Raw(client, path, body, operationKey, challenge.Id, challenge.DemoCode);
+        }
     }
 
     private static async Task<TransactionResponse> Operation(HttpClient client, string path, object body, Guid? key = null)
@@ -300,7 +305,7 @@ internal sealed class TestProfiles : IUserProfileRepository
     internal static readonly Guid Bob = Guid.Parse("10000000-0000-0000-0000-000000000002");
     public Task<UserProfile> GetCurrentAsync(string accessToken, CancellationToken cancellationToken)
     {
-        var id = accessToken switch { "alice" => Alice, "bob" => Bob, "mallory" => Guid.Parse("10000000-0000-0000-0000-000000000003"), _ => throw new ApplicationFailureException(FailureKind.Unauthorized, "auth.invalid", "Invalid session.") };
+        var id = accessToken switch { "alice" or "second" => Alice, "bob" => Bob, "mallory" => Guid.Parse("10000000-0000-0000-0000-000000000003"), _ => throw new ApplicationFailureException(FailureKind.Unauthorized, "auth.invalid", "Invalid session.") };
         return Task.FromResult(new UserProfile(id, EmailAddress.Create(accessToken + "@example.com"), accessToken, true));
     }
     public Task<UserProfile> UpdateCurrentAsync(string accessToken, string displayName, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -315,8 +320,10 @@ internal sealed class TestIdentity : IIdentityProvider
         return Task.FromResult(new AuthSession("temporary-stepup", "temporary-refresh", 3600, new ProfileResponse(id, email, "Test", true)));
     }
     public Task LogoutAsync(string accessToken, CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null) => throw new NotSupportedException();
+    public Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken) =>
+        refreshToken == "bob-refresh" ? LoginAsync("bob@example.com", "confirm-card-password", cancellationToken)
+            : throw new ApplicationFailureException(FailureKind.Unauthorized, "auth.invalid", "Invalid refresh token.");
     public Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task SendRecoveryEmailAsync(string email, string codeChallenge, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken) => throw new NotSupportedException();
