@@ -66,15 +66,19 @@ public sealed class TelegramBotClient(
             httpClient.BaseAddress!,
             $"/bot{settings.BotToken}/sendMessage");
 
-        using var response = await httpClient.PostAsJsonAsync(
-            requestUri,
-            new
-            {
-                chat_id = chatId,
-                text,
-                reply_markup = replyMarkup
-            },
-            cancellationToken);
+        var payload = new Dictionary<string, object?>
+        {
+         ["chat_id"] = chatId,
+         ["text"] = text
+        };
+
+        if (replyMarkup is not null)
+           payload["reply_markup"] = replyMarkup;
+
+    using var response = await httpClient.PostAsJsonAsync(
+    requestUri,
+    payload,
+    cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
