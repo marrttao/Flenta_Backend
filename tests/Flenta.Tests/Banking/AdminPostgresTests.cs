@@ -82,8 +82,19 @@ public sealed partial class PostgresApiTests
 
     private sealed class AdminReadDirectory : HttpMessageHandler
     {
+        private static async Task<HttpResponseMessage> UpdateBlockAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal($"/auth/v1/admin/users/{TestProfiles.Bob}", request.RequestUri!.AbsolutePath);
+            var body = await request.Content!.ReadFromJsonAsync<Dictionary<string, string>>(ct);
+            var duration = body!["ban_duration"];
+            Assert.True(duration is "876000h" or "none");
+            var until = duration == "none" ? (DateTimeOffset?)null : DateTimeOffset.UtcNow.AddYears(100);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = TestProfiles.Bob, banned_until = until }) };
+        }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.Method == HttpMethod.Put) return UpdateBlockAsync(request, ct);
             Assert.Equal(HttpMethod.Get, request.Method);
             var query = QueryHelpers.ParseQuery(request.RequestUri!.Query);
             var users = new[] { new { id = TestProfiles.Alice, email = "alice@example.com", created_at = "2026-11-01T00:00:00Z",

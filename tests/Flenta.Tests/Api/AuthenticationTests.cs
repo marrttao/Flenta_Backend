@@ -294,6 +294,69 @@ public sealed class AuthenticationTests
         Assert.False(string.IsNullOrWhiteSpace(document.RootElement.GetProperty("traceId").GetString()));
     }
 
+    [Fact]
+    public async Task Phone_registration_and_recovery_use_sms_without_creating_accounts_on_recovery()
+    {
+        var phone = "+380501234567";
+        var provider = new ProviderHandler { ResponseBody = JsonSerializer.Serialize(new { id = ProviderHandler.UserId, phone }) };
+        using var host = CreateHost(provider);
+        using var client = host.CreateClient();
+        var registration = await client.PostAsJsonAsync("/api/auth/phone/register", new { phone, password = "test-password-long", displayName = "Test" });
+        Assert.Equal(HttpStatusCode.Accepted, registration.StatusCode);
+        Assert.EndsWith("/signup", provider.Requests[0].Path);
+        var recovery = await client.PostAsJsonAsync("/api/auth/phone/recover", new { phone });
+        Assert.Equal(HttpStatusCode.Accepted, recovery.StatusCode);
+        Assert.EndsWith("/otp", provider.Requests[1].Path);
+        Assert.Contains("\"create_user\":false", provider.Requests[1].Body);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/auth/phone/verify", new { phone, code = "123" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/auth/phone/recover", new { phone = "abc" })).StatusCode);
+        Assert.Equal(2, provider.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("login", "380501234567", true, HttpStatusCode.OK)]
+    [InlineData("verify", "380501234567", true, HttpStatusCode.OK)]
+    [InlineData("verify", "380501234568", true, HttpStatusCode.Forbidden)]
+    [InlineData("login", "380501234567", false, HttpStatusCode.Forbidden)]
+    public async Task Phone_sessions_require_the_matching_verified_number(string route, string number, bool confirmed, HttpStatusCode expected)
+    {
+        var user = new { id = ProviderHandler.UserId, phone = number, phone_confirmed_at = confirmed ? "2026-01-01T00:00:00Z" : null };
+        var provider = new ProviderHandler { ResponseBody = JsonSerializer.Serialize(new { user, access_token = "access", refresh_token = "refresh", expires_in = 3600 }) };
+        using var host = CreateHost(provider);
+        using var client = host.CreateClient();
+        var result = await client.PostAsJsonAsync("/api/auth/phone/" + route, new { phone = "+380501234567", password = "long-password", code = "123456" });
+        Assert.Equal(expected, result.StatusCode);
+        Assert.Contains("\"phone\":\"+380501234567\"", Assert.Single(provider.Requests).Body.Replace("\\u002B", "+"));
+        if (expected != HttpStatusCode.OK) Assert.DoesNotContain("refreshToken", await result.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Phone_change_is_authenticated_and_checks_the_new_verified_number()
+    {
+        var provider = new ProviderHandler { ResponseBody = JsonSerializer.Serialize(new {
+            id = ProviderHandler.UserId, phone = "380501234567", phone_confirmed_at = "2026-01-01T00:00:00Z" }) };
+        using var host = CreateHost(provider);
+        using var client = host.CreateClient();
+        const string route = "/api/auth/phone/change";
+        var data = new { phone = "+380501234567", code = "123456" };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync(route, data)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "session");
+        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync(route, data)).StatusCode);
+        (await client.PostAsJsonAsync(route + "/verify", data)).EnsureSuccessStatusCode();
+        Assert.Contains(provider.Requests, r => r.Token == "session" && r.Body.Contains("phone_change"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(route + "/verify", new { phone = "+380501234568", code = "123456" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Expired_phone_code_cannot_create_a_session()
+    {
+        using var host = CreateHost(new ProviderHandler { ResponseStatus = HttpStatusCode.BadRequest, ResponseBody = "{\"error_code\":\"otp_expired\"}" });
+        using var client = host.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/auth/phone/verify", new { phone = "+380501234567", code = "111111" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("auth.invalid_code", await response.Content.ReadAsStringAsync());
+    }
+
     private sealed class ProviderHandler : HttpMessageHandler
     {
         public static readonly Guid UserId = Guid.Parse("61b067c6-20e4-48bb-bfa6-bbecedbaeb99");

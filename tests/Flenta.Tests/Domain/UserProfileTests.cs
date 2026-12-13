@@ -14,7 +14,7 @@ public sealed class UserProfileTests
         profile.Rename("  New Name  ");
         Assert.Equal("New Name", profile.DisplayName);
         Assert.Equal(id, profile.Id);
-        Assert.Equal("test@example.com", profile.Email.Value);
+        Assert.Equal("test@example.com", profile.Email?.Value);
     }
 
     [Theory]

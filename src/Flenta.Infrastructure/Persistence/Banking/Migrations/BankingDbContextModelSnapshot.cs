@@ -914,6 +914,9 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<bool>("IndividuallyFrozen")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Last4")
                         .IsRequired()
                         .HasMaxLength(4)
@@ -963,6 +966,30 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
 
                             t.HasCheckConstraint("ck_card_status", "\"Status\" IN ('Active', 'Blocked', 'Closed')");
                         });
+                });
+
+            modelBuilder.Entity("Flenta.Infrastructure.Persistence.Banking.LoginSession", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Device")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("LastActive")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Revoked")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("OwnerId", "Id");
+
+                    b.ToTable("login_sessions", "banking");
                 });
 
             modelBuilder.Entity("Flenta.Infrastructure.Persistence.Banking.TelegramLink", b =>

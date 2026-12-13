@@ -105,11 +105,11 @@ public sealed class TransactionService(IBankingRepository repository, IBankingUn
         }, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<TransactionResponse>> ListAsync(int offset, int limit, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TransactionResponse>> ListAsync(int offset, int limit, CancellationToken cancellationToken, TransactionFilter? filter = null)
     {
         if (offset is < 0 or > 10000 || limit is < 1 or > 200)
             throw new DomainValidationException("pagination.invalid", "Offset must be 0–10000 and limit 1–200.");
-        return (await repository.TransactionsAsync(user.Profile.Id, offset, limit, cancellationToken)).Select(ToResponse).ToArray();
+        return (await repository.TransactionsAsync(user.Profile.Id, offset, limit, cancellationToken, filter)).Select(ToResponse).ToArray();
     }
 
     public async Task<TransactionResponse> GetAsync(Guid id, CancellationToken cancellationToken) =>

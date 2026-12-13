@@ -11,7 +11,7 @@ public interface IBankingRepository
     Task<IReadOnlyList<VirtualCard>> CardsAsync(Guid owner, CancellationToken cancellationToken);
     Task<VirtualCard?> OwnedCardAsync(Guid owner, Guid cardId, bool forUpdate, CancellationToken cancellationToken);
     Task<BankTransaction?> ByKeyAsync(Guid owner, Guid key, CancellationToken cancellationToken);
-    Task<IReadOnlyList<BankTransaction>> TransactionsAsync(Guid owner, int offset, int limit, CancellationToken cancellationToken);
+    Task<IReadOnlyList<BankTransaction>> TransactionsAsync(Guid owner, int offset, int limit, CancellationToken cancellationToken, TransactionFilter? filter = null);
     Task<BankTransaction?> OwnedTransactionAsync(Guid owner, Guid transactionId, CancellationToken cancellationToken);
     void Add(BankAccount account);
     void Add(VirtualCard card);

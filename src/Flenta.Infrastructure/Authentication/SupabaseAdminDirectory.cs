@@ -17,7 +17,7 @@ internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<Supabas
     {
         var path = $"users?page={page}&per_page={pageSize}";
         if (email.Length > 0) path += "&filter=" + Uri.EscapeDataString(email.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_"));
-        var (json, total) = await GetAsync(path, ct);
+        var (json, total) = await SendAsync(path, ct);
         using (json)
         {
             if (json is null || total is null || json.RootElement.ValueKind != JsonValueKind.Object
@@ -43,11 +43,28 @@ internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<Supabas
         return users;
     }
 
-    private async Task<(JsonDocument Json, int? Total)> GetAsync(string path, CancellationToken ct)
+    public async Task SetLoginBlockAsync(Guid owner, bool blocked, CancellationToken ct)
+    {
+        var (json, _) = await SendAsync($"users/{owner:D}", ct, blocked);
+        using (json)
+        {
+            var user = json.RootElement;
+            if (user.ValueKind != JsonValueKind.Object || !user.TryGetProperty("id", out var id) ||
+                id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var actual) || actual != owner)
+                throw Unavailable();
+            var banned = user.TryGetProperty("banned_until", out var until) && until.ValueKind == JsonValueKind.String
+                && until.TryGetDateTimeOffset(out var time) && time > DateTimeOffset.UtcNow;
+            if (blocked != banned) throw Unavailable();
+        }
+    }
+
+    private async Task<(JsonDocument Json, int? Total)> SendAsync(string path, CancellationToken ct, bool? blocked = null)
     {
         if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
             throw new ApplicationFailureException(FailureKind.Unavailable, "admin.directory_not_configured", "The client directory is unavailable. Contact the administrator.");
-        using var request = new HttpRequestMessage(HttpMethod.Get, supabase.Value.Url.TrimEnd('/') + "/auth/v1/admin/" + path);
+        using var request = new HttpRequestMessage(blocked.HasValue ? HttpMethod.Put : HttpMethod.Get, supabase.Value.Url.TrimEnd('/') + "/auth/v1/admin/" + path);
+        // The local account restriction is indefinite. GoTrue requires a duration or "none".
+        if (blocked.HasValue) request.Content = System.Net.Http.Json.JsonContent.Create(new { ban_duration = blocked.Value ? "876000h" : "none" });
         request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
         if (!admin.Value.SupabaseSecretKey.StartsWith("sb_secret_", StringComparison.Ordinal))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Value.SupabaseSecretKey);

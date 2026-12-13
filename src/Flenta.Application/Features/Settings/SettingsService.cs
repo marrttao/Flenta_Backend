@@ -13,6 +13,8 @@ public sealed class SettingsService(ISettingsRepository repository, IBankingUnit
         {
             var settings = await repository.SettingsAsync(user.Profile.Id, token);
             if (settings is null) { settings = new ProfileSettings(user.Profile.Id); repository.Add(settings); }
+            if (user.Profile.PhoneConfirmed && phone != user.Profile.Phone)
+                throw new Flenta.Domain.Exceptions.DomainValidationException("profile.confirm_phone", "Confirm a new number before changing it.");
             settings.Update(phone, currency, notifications, clock.UtcNow);
             return Map(settings);
         }, ct);
@@ -36,5 +38,8 @@ public sealed class SettingsService(ISettingsRepository repository, IBankingUnit
             settings.SetAvatar(data, clock.UtcNow); return true;
         }, ct);
     }
-    private static SettingsResponse Map(ProfileSettings s) => new(s.Phone, s.DefaultCurrency, s.TransactionNotifications);
+    private SettingsResponse Map(ProfileSettings s) => new(
+        user.Profile.PhoneConfirmed ? user.Profile.Phone! :
+        s.Phone.Length == 0 && s.UpdatedAt == default ? user.Profile.ContactPhone ?? "" : s.Phone,
+        s.DefaultCurrency, s.TransactionNotifications);
 }

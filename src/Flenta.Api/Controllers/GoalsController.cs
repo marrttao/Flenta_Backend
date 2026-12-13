@@ -24,10 +24,12 @@ public sealed class GoalsController(SavingsService savings) : ControllerBase
     public Task<GoalResponse> Archive(Guid id, CancellationToken ct) => savings.ArchiveAsync(id, ct);
 
     [HttpPost("{id:guid}/deposits")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Deposit(Guid id, AmountRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         savings.MoveAsync(id, request.Amount, false, key, ct);
 
     [HttpPost("{id:guid}/withdrawals")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Withdraw(Guid id, AmountRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         savings.MoveAsync(id, request.Amount, true, key, ct);
 }

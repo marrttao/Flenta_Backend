@@ -87,7 +87,7 @@ public sealed class CardRequisitesTests
         public Task<IReadOnlyList<BankAccount>> LockAccountsAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<VirtualCard>> CardsAsync(Guid owner, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<BankTransaction?> ByKeyAsync(Guid owner, Guid key, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<BankTransaction>> TransactionsAsync(Guid owner, int offset, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<BankTransaction>> TransactionsAsync(Guid owner, int offset, int limit, CancellationToken cancellationToken, TransactionFilter? filter = null) => throw new NotSupportedException();
         public Task<BankTransaction?> OwnedTransactionAsync(Guid owner, Guid transactionId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public void Add(BankAccount account) => throw new NotSupportedException();
         public void Add(VirtualCard card) => throw new NotSupportedException();

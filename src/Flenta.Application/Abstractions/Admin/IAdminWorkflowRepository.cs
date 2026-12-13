@@ -14,6 +14,8 @@ public interface IAdminWorkflowRepository
     Task<AdminKycPage> KycAsync(string? status, int page, string query, DateTimeOffset now, CancellationToken ct);
     Task<KycVerification?> VerificationAsync(Guid id, CancellationToken ct);
     Task<bool> IsLatestVerificationAsync(KycVerification verification, CancellationToken ct);
+    Task SetLoginBlockAsync(Guid owner, bool blocked, CancellationToken ct);
+    Task<bool> IsBlockedAsync(Guid owner, CancellationToken ct);
     Task<ClientControl?> ControlAsync(Guid owner, bool forUpdate, CancellationToken ct);
     Task<AdminAudit?> AuditByKeyAsync(Guid actor, Guid key, CancellationToken ct);
     Task<IReadOnlyList<AdminAudit>> AuditAsync(Guid owner, CancellationToken ct);

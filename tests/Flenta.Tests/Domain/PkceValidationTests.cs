@@ -12,7 +12,7 @@ public sealed class PkceValidationTests
     public async Task Challenge_must_match_the_entire_input(string suffix)
     {
         // Invalid input must be rejected before an identity provider is accessed.
-        var service = new AuthenticationService(null!);
+        var service = new AuthenticationService(null!, null!);
         var exception = await Assert.ThrowsAsync<DomainValidationException>(() =>
             service.RegisterAsync("test@example.com", "a-valid-long-password", "Test",
                 new string('a', 43) + suffix, CancellationToken.None));

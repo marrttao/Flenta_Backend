@@ -16,6 +16,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
+        services.AddScoped<PhoneAuthentication>();
         services.AddScoped<AuthenticationService>();
         services.AddScoped<Features.Payments.PaymentService>();
         services.AddScoped<StatementService>();

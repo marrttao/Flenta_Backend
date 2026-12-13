@@ -115,6 +115,8 @@ public sealed partial class PostgresApiTests
         var retry = await Operation(alice, "/api/payments/card-transfers", body, key);
         Assert.Equal(first.Id, retry.Id); Assert.Equal("Completed", first.Status); Assert.Equal("Lunch", first.Memo);
         Assert.Equal(12.34m, await Balance(bob, b.Id)); Assert.Equal(87.66m, await Balance(alice, a.Id));
+        Assert.Equal(12.34m, (await CurrentAnalytics(alice)).Expenses);
+        Assert.Equal(12.34m, (await CurrentAnalytics(bob)).Income);
         await using var db = Context(); Assert.DoesNotContain(secrets.Number, (await db.Transactions.SingleAsync(t => t.Id == first.Id)).RequestFingerprint);
         Assert.Equal(0, await db.Entries.SumAsync(e => e.AmountMinorUnits));
     }
@@ -133,15 +135,22 @@ public sealed partial class PostgresApiTests
         using var wrong = await Send(admin, path, new { accountId = account.Id, amount = 5m, credit = true, reason = "Fee correction", password = "wrong" });
         Assert.Equal(HttpStatusCode.Forbidden, wrong.StatusCode);
         using var denied = await Send(bob, path, body); Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-        (await Send(admin, $"/api/admin/transactions/{adjusted.Id}/actions", new { compensate = true, reason = "Undo correction", password = "admin-confirm-password" })).EnsureSuccessStatusCode();
+        // Start a fresh administrator session on a second API host with the same database.
+        // Each adjustment now takes two requests against the ten-request auth window.
+        using var reviewHost = WorkflowHost();
+        using var reviewer = Client(reviewHost, "alice");
+        (await Send(reviewer, $"/api/admin/transactions/{adjusted.Id}/actions", new { compensate = true, reason = "Undo correction", password = "admin-confirm-password" })).EnsureSuccessStatusCode();
         Assert.Equal(100m, await Balance(bob, account.Id));
-        using var twice = await Send(admin, $"/api/admin/transactions/{adjusted.Id}/actions", new { compensate = true, reason = "Undo again", password = "admin-confirm-password" });
+        using var twice = await Send(reviewer, $"/api/admin/transactions/{adjusted.Id}/actions", new { compensate = true, reason = "Undo again", password = "admin-confirm-password" });
         Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
-        (await Send(admin, $"/api/admin/clients/{TestProfiles.Bob}/controls", new { blocked = true, cardsFrozen = true, reason = "Account security review", password = "admin-confirm-password" })).EnsureSuccessStatusCode();
+        (await Send(reviewer, $"/api/admin/clients/{TestProfiles.Bob}/controls", new { blocked = true, cardsFrozen = true, reason = "Account security review", password = "admin-confirm-password" })).EnsureSuccessStatusCode();
         using var blocked = await bob.PostAsync("/api/accounts", null); Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
         using var newCard = await bob.PostAsJsonAsync("/api/cards", new { accountId = account.Id }); Assert.Equal(HttpStatusCode.Forbidden, newCard.StatusCode);
-        var withdrawal = await Operation(bob, "/api/payments", new { accountId = account.Id, amount = 1m, kind = "MobileTopUp", reference = "+380991234567" });
-        Assert.Equal("account.blocked", withdrawal.FailureCode); Assert.Equal(100m, await Balance(bob, account.Id));
+        using var withdrawal = await Send(bob, "/api/payments", new { accountId = account.Id, amount = 1m, kind = "MobileTopUp", reference = "+380991234567" });
+        Assert.Equal(HttpStatusCode.Forbidden, withdrawal.StatusCode);
+        using var balance = await bob.GetAsync($"/api/accounts/{account.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, balance.StatusCode);
+        await using (var check = Context()) Assert.Equal(10000L, (await check.Accounts.FindAsync(account.Id))!.BalanceMinorUnits);
         await using var db = Context(); Assert.Equal(3, await db.AdminAudit.CountAsync());
         Assert.Equal(TransactionStatus.Completed, (await db.Transactions.SingleAsync(t => t.Id == adjusted.Id)).Status);
         await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync("UPDATE banking.admin_audit SET \"Reason\"='rewrite'"));
@@ -252,7 +261,7 @@ public sealed partial class PostgresApiTests
             return Task.FromResult(new AuthSession("temporary", "temporary-refresh", 3600, new ProfileResponse(TestProfiles.Alice, email, "Admin", true, true)));
         }
         public Task LogoutAsync(string token, CancellationToken ct) => Task.CompletedTask;
-        public Task<RegistrationResult> RegisterAsync(string e, string p, string d, string c, CancellationToken ct) => throw new NotSupportedException();
+        public Task<RegistrationResult> RegisterAsync(string e, string p, string d, string c, CancellationToken ct, string? contactPhone = null) => throw new NotSupportedException();
         public Task<AuthSession> RefreshAsync(string t, CancellationToken ct) => throw new NotSupportedException();
         public Task<AuthSession> ExchangeCodeAsync(string c, string v, CancellationToken ct) => throw new NotSupportedException();
         public Task SendRecoveryEmailAsync(string e, string c, CancellationToken ct) => throw new NotSupportedException();
