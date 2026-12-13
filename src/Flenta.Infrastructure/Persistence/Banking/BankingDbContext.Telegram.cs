@@ -21,6 +21,10 @@ public sealed partial class BankingDbContext
         link.Property(x => x.ChatId)
             .IsRequired();
 
+        link.Property(x => x.PhoneNumber)
+            .HasMaxLength(16)
+            .IsRequired(false);
+
         link.Property(x => x.Username)
             .HasMaxLength(64);
 
@@ -29,6 +33,10 @@ public sealed partial class BankingDbContext
 
         link.HasIndex(x => x.TelegramUserId)
             .IsUnique();
+
+        link.HasIndex(x => x.PhoneNumber)
+            .IsUnique()
+            .HasFilter("\"PhoneNumber\" IS NOT NULL");
 
         var token = model.Entity<TelegramLinkToken>();
 
@@ -59,6 +67,7 @@ public sealed partial class BankingDbContext
             .IsUnique();
 
         token.HasIndex(x => new { x.UserId, x.CreatedAt });
+
         var processedUpdate = model.Entity<TelegramProcessedUpdate>();
 
         processedUpdate.ToTable("telegram_processed_updates", "banking");
@@ -68,7 +77,7 @@ public sealed partial class BankingDbContext
             .ValueGeneratedNever();
 
         processedUpdate.Property(x => x.LeaseExpiresAt)
-             .IsRequired();
+            .IsRequired();
 
         processedUpdate.Property(x => x.ProcessedAt);
 

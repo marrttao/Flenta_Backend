@@ -154,8 +154,93 @@ public sealed class TelegramUpdateHandlerTests
             message => message.Text.Contains("successfully linked"));
 
         Assert.Equal(1, repository.CompleteReservedCalls);
+        Assert.Equal("+49123456789", repository.LastPhoneNumber);
         Assert.Contains(1005, repository.ProcessedUpdates);
         Assert.Contains(1006, repository.ProcessedUpdates);
+    }
+
+    [Fact]
+    public async Task HandleAsync_ContactWithoutInternationalPrefix_NormalizesPhoneNumber()
+    {
+        var repository = new TelegramMemoryStore
+        {
+            ReservationResult = TelegramLinkTokenReservationResult.Reserved,
+            CompletionResult = TelegramLinkCompletionResult.Linked
+        };
+
+        var bot = new TelegramTestBot();
+        var handler = CreateHandler(repository, bot);
+
+        var update = new TelegramUpdate
+        {
+            UpdateId = 1008,
+            Message = new TelegramMessage
+            {
+                From = new TelegramUser
+                {
+                    Id = 123456789,
+                    Username = "test_user"
+                },
+                Chat = new TelegramChat
+                {
+                    Id = 123456789,
+                    Type = "private"
+                },
+                Contact = new TelegramContact
+                {
+                    UserId = 123456789,
+                    PhoneNumber = "49123456789"
+                }
+            }
+        };
+
+        await handler.HandleAsync(update, CancellationToken.None);
+
+        Assert.Equal("+49123456789", repository.LastPhoneNumber);
+        Assert.Equal(1, repository.CompleteReservedCalls);
+    }
+
+    [Fact]
+    public async Task HandleAsync_InvalidPhoneNumber_DoesNotLinkAccount()
+    {
+        var repository = new TelegramMemoryStore
+        {
+            ReservationResult = TelegramLinkTokenReservationResult.Reserved
+        };
+
+        var bot = new TelegramTestBot();
+        var handler = CreateHandler(repository, bot);
+
+        var update = new TelegramUpdate
+        {
+            UpdateId = 1009,
+            Message = new TelegramMessage
+            {
+                From = new TelegramUser
+                {
+                    Id = 123456789,
+                    Username = "test_user"
+                },
+                Chat = new TelegramChat
+                {
+                    Id = 123456789,
+                    Type = "private"
+                },
+                Contact = new TelegramContact
+                {
+                    UserId = 123456789,
+                    PhoneNumber = "invalid"
+                }
+            }
+        };
+
+        await handler.HandleAsync(update, CancellationToken.None);
+
+        Assert.Equal(0, repository.CompleteReservedCalls);
+        Assert.Null(repository.LastPhoneNumber);
+        Assert.Contains(
+            bot.TextMessages,
+            message => message.Text.Contains("phone number is invalid"));
     }
 
     [Fact]
@@ -267,30 +352,33 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
 {
     private readonly Dictionary<long, DateTimeOffset> acquiredUpdates = [];
 
-    public Task<bool> UnlinkAsync(
-    Guid userId,
-    CancellationToken cancellationToken)
-    {
-    return Task.FromResult(false);
-    }
-
-    public Task<TelegramLinkInfo?> GetLinkAsync(
-    Guid userId,
-    CancellationToken cancellationToken)
-    {
-    return Task.FromResult<TelegramLinkInfo?>(null);
-    }
     public HashSet<long> ProcessedUpdates { get; } = [];
 
     public List<string> ReserveCalls { get; } = [];
 
     public int CompleteReservedCalls { get; private set; }
 
+    public string? LastPhoneNumber { get; private set; }
+
     public TelegramLinkTokenReservationResult ReservationResult { get; set; }
         = TelegramLinkTokenReservationResult.InvalidOrExpired;
 
     public TelegramLinkCompletionResult CompletionResult { get; set; }
         = TelegramLinkCompletionResult.InvalidOrExpired;
+
+    public Task<bool> UnlinkAsync(
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult(false);
+    }
+
+    public Task<TelegramLinkInfo?> GetLinkAsync(
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult<TelegramLinkInfo?>(null);
+    }
 
     public Task<bool> TryAcquireUpdateAsync(
         long updateId,
@@ -299,9 +387,7 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
         CancellationToken cancellationToken)
     {
         if (ProcessedUpdates.Contains(updateId))
-        {
             return Task.FromResult(false);
-        }
 
         if (acquiredUpdates.TryGetValue(updateId, out var currentLease) &&
             currentLease > now)
@@ -350,10 +436,13 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
         string tokenHash,
         long telegramUserId,
         long chatId,
+        string phoneNumber,
         string? username,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        LastPhoneNumber = phoneNumber;
+
         return Task.FromResult(
             TelegramLinkCompletionResult.InvalidOrExpired);
     }
@@ -361,11 +450,14 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
     public Task<TelegramLinkCompletionResult> CompleteReservedLinkAsync(
         long telegramUserId,
         long chatId,
+        string phoneNumber,
         string? username,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         CompleteReservedCalls++;
+        LastPhoneNumber = phoneNumber;
+
         return Task.FromResult(CompletionResult);
     }
 }

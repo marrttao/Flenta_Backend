@@ -96,7 +96,10 @@ public sealed class TelegramUpdateHandler(
             StringSplitOptions.TrimEntries);
 
         if (parts.Length != 2 ||
-            !string.Equals(parts[0], "/start", StringComparison.Ordinal))
+            !string.Equals(
+                parts[0],
+                "/start",
+                StringComparison.Ordinal))
         {
             await bot.SendTextMessageAsync(
                 chatId,
@@ -173,9 +176,22 @@ public sealed class TelegramUpdateHandler(
             return;
         }
 
+        var phoneNumber = NormalizePhoneNumber(contact.PhoneNumber);
+
+        if (phoneNumber is null)
+        {
+            await bot.SendTextMessageAsync(
+                chatId,
+                "The phone number is invalid. Please share your contact again using an international phone number.",
+                ct);
+
+            return;
+        }
+
         var result = await repository.CompleteReservedLinkAsync(
             telegramUserId,
             chatId,
+            phoneNumber,
             username,
             clock.UtcNow,
             ct);
@@ -186,6 +202,13 @@ public sealed class TelegramUpdateHandler(
                 await bot.SendTextMessageAsync(
                     chatId,
                     "Telegram has been successfully linked to your Flenta account!",
+                    ct);
+                break;
+
+            case TelegramLinkCompletionResult.PhoneNumberAlreadyLinked:
+                await bot.SendTextMessageAsync(
+                    chatId,
+                    "This phone number is already linked to another Flenta account.",
                     ct);
                 break;
 
@@ -211,5 +234,42 @@ public sealed class TelegramUpdateHandler(
                     ct);
                 break;
         }
+    }
+
+    private static string? NormalizePhoneNumber(string? phoneNumber)
+    {
+        if (string.IsNullOrWhiteSpace(phoneNumber))
+            return null;
+
+        var value = phoneNumber.Trim();
+
+        var digits = new StringBuilder(value.Length);
+        var hasLeadingPlus = value.StartsWith('+');
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+
+            if (char.IsAsciiDigit(c))
+            {
+                digits.Append(c);
+                continue;
+            }
+
+            if (c is ' ' or '-' or '(' or ')')
+                continue;
+
+            if (c == '+' && i == 0)
+                continue;
+
+            return null;
+        }
+
+        if (digits.Length is < 8 or > 15)
+            return null;
+
+        return hasLeadingPlus
+            ? $"+{digits}"
+            : $"+{digits}";
     }
 }
