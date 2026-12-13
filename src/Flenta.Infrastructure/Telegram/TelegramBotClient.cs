@@ -1,4 +1,3 @@
-
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -15,11 +14,7 @@ public sealed class TelegramBotClient(
         string text,
         CancellationToken cancellationToken = default)
     {
-        return SendMessageAsync(
-            chatId,
-            text,
-            null,
-            cancellationToken);
+        return SendMessageAsync(chatId, text, null, cancellationToken);
     }
 
     public Task SendContactRequestAsync(
@@ -35,7 +30,7 @@ public sealed class TelegramBotClient(
                 {
                     new
                     {
-                        text = "Поделиться контактом",
+                        text = "Share contact",
                         request_contact = true
                     }
                 }
@@ -44,11 +39,7 @@ public sealed class TelegramBotClient(
             one_time_keyboard = true
         };
 
-        return SendMessageAsync(
-            chatId,
-            text,
-            keyboard,
-            cancellationToken);
+        return SendMessageAsync(chatId, text, keyboard, cancellationToken);
     }
 
     private async Task SendMessageAsync(
@@ -63,16 +54,20 @@ public sealed class TelegramBotClient(
             throw new InvalidOperationException(
                 "Telegram integration is not configured.");
 
-        if (chatId == 0)
+        if (chatId <= 0)
             throw new ArgumentOutOfRangeException(nameof(chatId));
 
         if (string.IsNullOrWhiteSpace(text) || text.Length > 4096)
             throw new ArgumentException(
-                "Telegram message must contain 1–4096 characters.",
+                "Telegram message must contain 1-4096 characters.",
                 nameof(text));
 
+        var requestUri = new Uri(
+            httpClient.BaseAddress!,
+            $"bot{settings.BotToken}/sendMessage");
+
         using var response = await httpClient.PostAsJsonAsync(
-            $"bot{settings.BotToken}/sendMessage",
+            requestUri,
             new
             {
                 chat_id = chatId,
