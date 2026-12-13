@@ -267,6 +267,19 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
 {
     private readonly Dictionary<long, DateTimeOffset> acquiredUpdates = [];
 
+    public Task<bool> UnlinkAsync(
+    Guid userId,
+    CancellationToken cancellationToken)
+    {
+    return Task.FromResult(false);
+    }
+
+    public Task<TelegramLinkInfo?> GetLinkAsync(
+    Guid userId,
+    CancellationToken cancellationToken)
+    {
+    return Task.FromResult<TelegramLinkInfo?>(null);
+    }
     public HashSet<long> ProcessedUpdates { get; } = [];
 
     public List<string> ReserveCalls { get; } = [];

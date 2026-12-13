@@ -15,9 +15,21 @@ public sealed class TelegramController(
     TelegramUpdateHandler updateHandler,
     ITelegramWebhookAuthenticator webhookAuthenticator) : ControllerBase
 {
+    [HttpGet("status")]
+    public Task<TelegramLinkStatusResponse> GetStatus(
+        CancellationToken ct) =>
+        telegram.GetStatusAsync(ct);
+
     [HttpPost("link")]
     public Task<TelegramLinkResponse> CreateLink(CancellationToken ct) =>
         telegram.CreateLinkAsync(ct);
+
+    [HttpDelete("unlink")]
+    public async Task<IActionResult> Unlink(CancellationToken ct)
+    {
+        await telegram.UnlinkAsync(ct);
+        return NoContent();
+    }
 
     [AllowAnonymous]
     [HttpPost("webhook")]
