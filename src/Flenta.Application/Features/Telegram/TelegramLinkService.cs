@@ -7,7 +7,14 @@ using Flenta.Application.Features.Auth;
 
 namespace Flenta.Application.Features.Telegram;
 
-public sealed record TelegramLinkResponse(string Url, DateTimeOffset ExpiresAt);
+public sealed record TelegramLinkResponse(
+    string Url,
+    DateTimeOffset ExpiresAt);
+
+public sealed record TelegramLinkStatusResponse(
+    bool IsLinked,
+    string? Username,
+    DateTimeOffset? LinkedAt);
 
 public sealed class TelegramLinkService(
     ITelegramLinkRepository repository,
@@ -52,4 +59,31 @@ public sealed class TelegramLinkService(
             $"https://t.me/{BotUsername}?start={token}",
             expiresAt);
     }
+
+    public async Task<TelegramLinkStatusResponse> GetStatusAsync(
+        CancellationToken ct)
+    {
+        var link = await repository.GetLinkAsync(
+            currentUser.Profile.Id,
+            ct);
+
+        if (link is null)
+        {
+            return new TelegramLinkStatusResponse(
+                false,
+                null,
+                null);
+        }
+
+        return new TelegramLinkStatusResponse(
+            true,
+            link.Username,
+            link.LinkedAt);
+    }
+    public async Task UnlinkAsync(CancellationToken ct)
+        {
+    await repository.UnlinkAsync(
+        currentUser.Profile.Id,
+        ct);
+        }
 }

@@ -13,6 +13,61 @@ namespace Flenta.Infrastructure.Telegram;
 internal sealed class PostgresTelegramLinkRepository(
     BankingDbContext db) : ITelegramLinkRepository
 {
+
+
+    public Task<TelegramLinkInfo?> GetLinkAsync(
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+            throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+
+        return StorageAsync(() =>
+            db.TelegramLinks
+                .AsNoTracking()
+                .Where(x => x.UserId == userId)
+                .Select(x => new TelegramLinkInfo(
+                    x.Username,
+                    x.LinkedAt))
+                .SingleOrDefaultAsync(cancellationToken));
+    }
+
+    public Task<bool> UnlinkAsync(
+     Guid userId,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+        throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+             await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+
+            var link = await db.TelegramLinks
+                .FirstOrDefaultAsync(
+                 x => x.UserId == userId,
+                    cancellationToken);
+
+            var tokens = await db.TelegramLinkTokens
+                .Where(x => x.UserId == userId)
+                .ToListAsync(cancellationToken);
+
+            if (link is not null)
+                db.TelegramLinks.Remove(link);
+
+            if (tokens.Count > 0)
+                db.TelegramLinkTokens.RemoveRange(tokens);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return link is not null;
+        });
+    }
+
     public Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
         Guid userId,
         string tokenHash,

@@ -1,6 +1,10 @@
 
 namespace Flenta.Application.Abstractions.Telegram;
 
+public sealed record TelegramLinkInfo(
+    string? Username,
+    DateTimeOffset LinkedAt);
+
 public enum TelegramLinkTokenCreationResult
 {
     Created,
@@ -25,6 +29,13 @@ public enum TelegramLinkCompletionResult
 
 public interface ITelegramLinkRepository
 {
+    Task<TelegramLinkInfo?> GetLinkAsync(
+        Guid userId,
+        CancellationToken cancellationToken);
+    Task<bool> UnlinkAsync(
+        Guid userId,
+        CancellationToken cancellationToken);
+
     Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
         Guid userId,
         string tokenHash,
