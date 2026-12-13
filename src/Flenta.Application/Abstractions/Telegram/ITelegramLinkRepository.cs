@@ -24,7 +24,8 @@ public enum TelegramLinkCompletionResult
     InvalidOrExpired,
     ReservationMismatch,
     TelegramAccountAlreadyLinked,
-    UserAlreadyLinked
+    UserAlreadyLinked,
+    PhoneNumberAlreadyLinked
 }
 
 public interface ITelegramLinkRepository
@@ -32,6 +33,7 @@ public interface ITelegramLinkRepository
     Task<TelegramLinkInfo?> GetLinkAsync(
         Guid userId,
         CancellationToken cancellationToken);
+
     Task<bool> UnlinkAsync(
         Guid userId,
         CancellationToken cancellationToken);
@@ -54,6 +56,7 @@ public interface ITelegramLinkRepository
         string tokenHash,
         long telegramUserId,
         long chatId,
+        string phoneNumber,
         string? username,
         DateTimeOffset now,
         CancellationToken cancellationToken);
@@ -61,6 +64,7 @@ public interface ITelegramLinkRepository
     Task<TelegramLinkCompletionResult> CompleteReservedLinkAsync(
         long telegramUserId,
         long chatId,
+        string phoneNumber,
         string? username,
         DateTimeOffset now,
         CancellationToken cancellationToken);

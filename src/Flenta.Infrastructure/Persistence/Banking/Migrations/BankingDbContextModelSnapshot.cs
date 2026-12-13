@@ -976,6 +976,10 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                     b.Property<DateTimeOffset>("LinkedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<long>("TelegramUserId")
                         .HasColumnType("bigint");
 
@@ -984,6 +988,10 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                         .HasColumnType("character varying(64)");
 
                     b.HasKey("UserId");
+
+                    b.HasIndex("PhoneNumber")
+                        .IsUnique()
+                        .HasFilter("\"PhoneNumber\" IS NOT NULL");
 
                     b.HasIndex("TelegramUserId")
                         .IsUnique();
