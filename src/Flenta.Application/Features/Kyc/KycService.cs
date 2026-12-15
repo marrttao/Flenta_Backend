@@ -101,7 +101,7 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
 
     private void RequireEmail()
     {
-        if (!user.Profile.EmailConfirmed)
+        if (!user.Profile.IdentityConfirmed)
             throw new ApplicationFailureException(FailureKind.Forbidden, "kyc.email_required", "Confirm your email before identity verification.");
     }
     private static void RequireConfiguration(KycVerification verification, KycProviderConfiguration configuration)

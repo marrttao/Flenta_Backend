@@ -8,7 +8,7 @@ public sealed class KycAccessPolicy(IKycRepository repository, IKycProvider prov
 {
     public async Task RequireVerifiedAsync(CancellationToken cancellationToken)
     {
-        if (!user.Profile.EmailConfirmed)
+        if (!user.Profile.IdentityConfirmed)
             throw new ApplicationFailureException(FailureKind.Forbidden, "kyc.email_required", "Confirm your email before identity verification.");
         var configuration = provider.Configuration;
         var verification = await repository.GetAsync(user.Profile.Id, configuration.Name, false, cancellationToken);

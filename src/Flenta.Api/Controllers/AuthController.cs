@@ -17,7 +17,8 @@ namespace Flenta.Api.Controllers;
 public sealed class AuthController(
     AuthenticationService authentication,
     TelegramPasswordRecoveryService telegramRecovery,
-    ICurrentUser currentUser) : ControllerBase
+    ICurrentUser currentUser,
+    ISessionRegistry sessions) : ControllerBase
 {
     [AllowAnonymous, HttpPost("register")]
     public Task<RegistrationResult> Register(
@@ -28,7 +29,8 @@ public sealed class AuthController(
             request.Password,
             request.DisplayName,
             request.CodeChallenge,
-            cancellationToken);
+            cancellationToken,
+            request.ContactPhone);
 
     [AllowAnonymous, HttpPost("login")]
     public Task<AuthSession> Login(
@@ -128,6 +130,12 @@ public sealed class AuthController(
     public async Task<IActionResult> Logout(
         CancellationToken cancellationToken)
     {
+        await sessions.SignOutAsync(
+            currentUser.Profile.Id,
+            currentUser.AccessToken,
+            false,
+            cancellationToken);
+
         await authentication.LogoutAsync(
             currentUser.AccessToken,
             cancellationToken);
@@ -140,7 +148,8 @@ public sealed record RegisterRequest(
     [Required, StringLength(254)] string Email,
     [Required, StringLength(128, MinimumLength = 12)] string Password,
     [Required, StringLength(100)] string DisplayName,
-    [Required, StringLength(43, MinimumLength = 43)] string CodeChallenge);
+    [Required, StringLength(43, MinimumLength = 43)] string CodeChallenge,
+    [StringLength(32)] string? ContactPhone = null);
 
 public sealed record LoginRequest(
     [Required, StringLength(254)] string Email,

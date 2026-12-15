@@ -30,6 +30,10 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
         ConfigureAdminWorkflow(model);
         ConfigureTelegram(model);
         model.HasDefaultSchema("banking");
+        var sessions = model.Entity<LoginSession>();
+        sessions.ToTable("login_sessions");
+        sessions.HasKey(s => new { s.OwnerId, s.Id });
+        sessions.Property(s => s.Device).HasMaxLength(80);
         var account = model.Entity<BankAccount>();
         account.ToTable("accounts", table =>
         {

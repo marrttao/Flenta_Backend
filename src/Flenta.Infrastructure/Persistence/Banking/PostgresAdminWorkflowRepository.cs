@@ -36,11 +36,13 @@ internal sealed class PostgresAdminWorkflowRepository(BankingDbContext db, IOpti
         var settings = await db.ProfileSettings.AsNoTracking().SingleOrDefaultAsync(s => s.Id == owner, ct);
         var control = await db.ClientControls.AsNoTracking().SingleOrDefaultAsync(s => s.Id == owner, ct);
         var accounts = await db.Accounts.AsNoTracking().Where(a => a.OwnerId == owner && a.Kind == AccountKind.Customer).OrderBy(a => a.CreatedAt).Select(a => new AdminAccount(a.Id, a.CurrencyCode, a.BalanceMinorUnits / 100m, a.Iban, a.Blocked)).ToListAsync(ct);
+        var cards = await db.Cards.AsNoTracking().Where(c => db.Accounts.Any(a => a.Id == c.AccountId && a.OwnerId == owner))
+            .OrderBy(c => c.CreatedAt).ToListAsync(ct);
         var audit = await AuditAsync(owner, ct);
         var snapshot = verification is null ? null : await db.IdentitySnapshots.AsNoTracking().Where(s => s.VerificationId == verification.Id).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).FirstOrDefaultAsync(ct);
         var identity = snapshot is null ? null : identityVault.Open(snapshot.VerificationId, snapshot.Ciphertext);
         return new AdminClientDetail(new AdminClient(user.Id, user.DisplayName, user.Email, user.EmailConfirmed, manual is null ? verification?.Status.ToString() ?? "NotStarted" : manual.Approved ? "Verified" : "Rejected", user.CreatedAt),
-            settings?.Phone ?? "", control?.Blocked ?? false, control?.CardsFrozen ?? false, accounts, audit.Select(a => new AdminAuditResponse(a.Id, a.ActorId, a.Action, a.Reason, a.TransactionId, a.CreatedAt)).ToArray(), identity);
+            settings?.Phone ?? "", control?.Blocked ?? false, control?.CardsFrozen ?? false, accounts, audit.Select(a => new AdminAuditResponse(a.Id, a.ActorId, a.Action, a.Reason, a.TransactionId, a.CreatedAt)).ToArray(), identity, cards.Select(AdminCard.From).ToArray());
     });
     public Task<AdminTransactionPage> TransactionsAsync(string query, string? status, int page, DateOnly? date, string? kind, DateTimeOffset now, CancellationToken ct) => Read(async () =>
     {
@@ -107,6 +109,18 @@ internal sealed class PostgresAdminWorkflowRepository(BankingDbContext db, IOpti
         return (await db.KycVerifications.FromSqlInterpolated($"SELECT * FROM kyc.verifications WHERE \"Id\" = {id} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
     }
     public Task<bool> IsLatestVerificationAsync(KycVerification v, CancellationToken ct) => db.KycVerifications.Where(n => n.OwnerId == v.OwnerId && n.ProviderName == v.ProviderName).OrderByDescending(n => n.CreatedAt).ThenByDescending(n => n.AttemptNumber).ThenByDescending(n => n.Id).Select(n => n.Id == v.Id).FirstAsync(ct);
+    public async Task SetLoginBlockAsync(Guid owner, bool blocked, CancellationToken ct)
+    {
+        // Flush local constraints under the existing owner lock before requesting the directory change.
+        await db.SaveChangesAsync(ct);
+        await directory.SetLoginBlockAsync(owner, blocked, ct);
+    }
+
+    public Task<bool> IsBlockedAsync(Guid owner, CancellationToken ct) =>
+        options.Value.Enabled
+            ? Read(() => db.ClientControls.AsNoTracking().AnyAsync(c => c.Id == owner && c.Blocked, ct))
+            : Task.FromResult(false);
+
     public async Task<ClientControl?> ControlAsync(Guid owner, bool forUpdate, CancellationToken ct)
     {
         if (forUpdate) await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({'C' + owner.ToString("N")}, 0))", ct);

@@ -10,9 +10,11 @@ namespace Flenta.Api.Controllers;
 public sealed class PaymentsController(PaymentService service) : ControllerBase
 {
     [HttpPost]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Pay(SandboxPaymentRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.PayAsync(request.AccountId, request.Amount, request.Kind, request.Reference, key, ct);
     [HttpPost("card-transfers")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> Transfer(CardTransferRequest request, [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct) =>
         service.CardTransferAsync(request.SourceAccountId, request.Number, request.Amount, request.Memo, key, ct);
 }

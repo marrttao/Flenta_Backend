@@ -63,7 +63,7 @@ public sealed class CardService(IBankingRepository repository, IBankingUnitOfWor
         AuthSession confirmation;
         try
         {
-            confirmation = await identityProvider.LoginAsync(user.Profile.Email.Value, password, cancellationToken);
+            confirmation = await identityProvider.LoginAsync(user.Profile.Email?.Value ?? user.Profile.Phone!, password, cancellationToken);
         }
         catch (ApplicationFailureException exception) when (exception.Kind == FailureKind.Unauthorized)
         {
@@ -83,5 +83,5 @@ public sealed class CardService(IBankingRepository repository, IBankingUnitOfWor
         }, cancellationToken);
     }
 
-    public static CardResponse ToResponse(VirtualCard card) => new(card.Id, card.AccountId, card.MaskedNumber, card.Status.ToString(), card.ExpiryMonth, card.ExpiryYear, true, card.LastSecretsViewedAt, card.OnlinePayments, card.ContactlessPayments, card.CashWithdrawals, card.MonthlyLimitMinorUnits / 100m, card.AdminFrozen);
+    public static CardResponse ToResponse(VirtualCard card) => new(card.Id, card.AccountId, card.MaskedNumber, card.Status.ToString(), card.ExpiryMonth, card.ExpiryYear, true, card.LastSecretsViewedAt, card.OnlinePayments, card.ContactlessPayments, card.CashWithdrawals, card.MonthlyLimitMinorUnits / 100m, card.AdminFrozen || card.IndividuallyFrozen);
 }

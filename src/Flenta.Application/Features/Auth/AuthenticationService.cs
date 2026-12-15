@@ -6,38 +6,49 @@ using Flenta.Domain.ValueObjects;
 
 namespace Flenta.Application.Features.Auth;
 
-public sealed partial class AuthenticationService(IIdentityProvider identityProvider)
+public sealed partial class AuthenticationService(IIdentityProvider identityProvider, Abstractions.Admin.IAdminWorkflowRepository controls)
 {
-    public Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken)
+    public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null)
     {
         var address = EmailAddress.Create(email);
         ValidatePassword(password);
         var name = UserProfile.NormalizeDisplayName(displayName);
         ValidateChallenge(codeChallenge);
-        return identityProvider.RegisterAsync(address.Value, password, name, codeChallenge, cancellationToken);
+        var result = await identityProvider.RegisterAsync(address.Value, password, name, codeChallenge, cancellationToken,
+            string.IsNullOrWhiteSpace(contactPhone) ? null : PhoneNumber.Require(contactPhone));
+        if (result.Session is not null) await RequireActiveAsync(result.Session, cancellationToken);
+        return result;
     }
 
-    public Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken)
     {
         var address = EmailAddress.Create(email);
         RequireValue(password, "password", 128);
-        return identityProvider.LoginAsync(address.Value, password, cancellationToken);
+        return await RequireActiveAsync(await identityProvider.LoginAsync(address.Value, password, cancellationToken), cancellationToken);
     }
 
-    public Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken)
+    public async Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken)
     {
         RequireValue(refreshToken, "refresh_token", 4096);
-        return identityProvider.RefreshAsync(refreshToken, cancellationToken);
+        return await RequireActiveAsync(await identityProvider.RefreshAsync(refreshToken, cancellationToken), cancellationToken);
     }
 
-    public Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken)
+    public async Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken)
     {
         RequireValue(code, "code", 4096);
         if (codeVerifier is null || !VerifierPattern().IsMatch(codeVerifier))
         {
             throw new DomainValidationException("auth.invalid_verifier", "A valid PKCE verifier is required.");
         }
-        return identityProvider.ExchangeCodeAsync(code, codeVerifier, cancellationToken);
+        return await RequireActiveAsync(await identityProvider.ExchangeCodeAsync(code, codeVerifier, cancellationToken), cancellationToken);
+    }
+
+    internal async Task<AuthSession> RequireActiveAsync(AuthSession session, CancellationToken ct)
+    {
+        if (!await controls.IsBlockedAsync(session.User.Id, ct)) return session;
+        try { await identityProvider.LogoutAsync(session.AccessToken, ct); }
+        catch (ApplicationFailureException) { /* The local block still denies every request. */ }
+        throw new ApplicationFailureException(FailureKind.Forbidden, "auth.blocked", "Account blocked. Contact support.");
     }
 
     public Task RecoverAsync(string email, string codeChallenge, CancellationToken cancellationToken)
@@ -55,7 +66,7 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
 
     public Task LogoutAsync(string accessToken, CancellationToken cancellationToken) => identityProvider.LogoutAsync(accessToken, cancellationToken);
 
-    private static void ValidatePassword(string? password)
+    internal static void ValidatePassword(string? password)
     {
         if (password is null || password.Length is < 12 or > 128)
         {

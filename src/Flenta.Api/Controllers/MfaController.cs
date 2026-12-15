@@ -24,9 +24,11 @@ public sealed class MfaController(ISecondFactorProvider provider, ICurrentUser u
         return session;
     }
     [HttpDelete("{id:guid}")]
-    public Task Remove(Guid id, CancellationToken ct)
+    public async Task<IActionResult> Remove(Guid id, CancellationToken ct)
     {
-        RequireCurrentAssurance(); return provider.RemoveAsync(user.AccessToken, id, ct);
+        RequireCurrentAssurance();
+        await provider.RemoveAsync(user.AccessToken, id, ct);
+        return NoContent();
     }
     private void RequireCurrentAssurance()
     {
@@ -34,8 +36,25 @@ public sealed class MfaController(ISecondFactorProvider provider, ICurrentUser u
     }
 }
 public sealed record MfaCodeRequest(Guid FactorId, [Required, RegularExpression("^[0-9]{6}$")] string Code);
-[ApiController, Authorize(Policy = KycPolicies.Onboarding), Route("api/auth/sessions"), EnableRateLimiting("auth")]
-public sealed class SessionsController(ISecondFactorProvider provider, ICurrentUser user) : ControllerBase
+[ApiController, Authorize(Policy = KycPolicies.Onboarding), Route("api/auth/sessions"), EnableRateLimiting("sessions")]
+public sealed class SessionsController(ISecondFactorProvider provider, ICurrentUser user, ISessionRegistry sessions) : ControllerBase
 {
-    [HttpPost("sign-out-others")] public Task Others(CancellationToken ct) => provider.SignOutOthersAsync(user.AccessToken, ct);
+    [HttpGet]
+    public Task<List<DeviceSession>> List(CancellationToken ct) =>
+        sessions.ListAsync(user.Profile.Id, user.AccessToken, ct);
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> End(Guid id, CancellationToken ct)
+    {
+        await sessions.EndAsync(user.Profile.Id, user.AccessToken, id, ct);
+        return NoContent();
+    }
+
+    [HttpPost("sign-out-others")]
+    public async Task<IActionResult> Others(CancellationToken ct)
+    {
+        await provider.SignOutOthersAsync(user.AccessToken, ct);
+        await sessions.SignOutAsync(user.Profile.Id, user.AccessToken, true, ct);
+        return NoContent();
+    }
 }

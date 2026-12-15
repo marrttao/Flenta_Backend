@@ -23,6 +23,7 @@ public sealed class AccountsController(AccountService accounts, TransactionServi
     public Task<AccountResponse> Open(CancellationToken cancellationToken, [FromQuery] string currency = "UAH") => accounts.OpenAsync(cancellationToken, currency);
 
     [HttpPost("{id:guid}/top-ups")]
+    [Configuration.FinancialOtp]
     public Task<TransactionResponse> TopUp(Guid id, AmountRequest request,
         [FromHeader(Name = "Idempotency-Key")] Guid idempotencyKey, CancellationToken cancellationToken) =>
         transactions.TopUpAsync(id, request.Amount, idempotencyKey, cancellationToken);

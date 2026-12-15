@@ -33,6 +33,8 @@ public sealed class VirtualCard : Entity
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? LastSecretsViewedAt { get; private set; }
     public bool AdminFrozen { get; private set; }
+    public bool IndividuallyFrozen { get; private set; }
+    public void SetIndividualFreeze(bool frozen) { EnsureNotClosed(); IndividuallyFrozen = frozen; }
     public void SetAdminFrozen(bool frozen) => AdminFrozen = frozen;
     public bool OnlinePayments { get; private set; } = true;
     public bool ContactlessPayments { get; private set; } = true;
@@ -75,7 +77,7 @@ public sealed class VirtualCard : Entity
 
     public void EnsureUsable(DateTimeOffset now)
     {
-        if (AdminFrozen || Status != CardStatus.Active || now >= new DateTimeOffset(ExpiryYear, ExpiryMonth, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1))
+        if (AdminFrozen || IndividuallyFrozen || Status != CardStatus.Active || now >= new DateTimeOffset(ExpiryYear, ExpiryMonth, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1))
             throw new DomainValidationException("card.unavailable", "The card is blocked, closed or expired.");
     }
 

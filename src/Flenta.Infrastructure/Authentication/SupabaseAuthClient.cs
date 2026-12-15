@@ -73,11 +73,14 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
     {
         if (user.ValueKind != JsonValueKind.Object
             || !user.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.String
-            || !Guid.TryParse(idElement.GetString(), out var id) || id == Guid.Empty
-            || !user.TryGetProperty("email", out var emailElement) || emailElement.ValueKind != JsonValueKind.String
-            || string.IsNullOrEmpty(emailElement.GetString())) throw Unavailable();
-        var email = emailElement.GetString()!;
-        var displayName = email.Split('@')[0];
+            || !Guid.TryParse(idElement.GetString(), out var id) || id == Guid.Empty) throw Unavailable();
+        var email = user.TryGetProperty("email", out var address) && address.ValueKind == JsonValueKind.String ? address.GetString() : null;
+        var phone = user.TryGetProperty("phone", out var number) && number.ValueKind == JsonValueKind.String
+            ? PhoneNumber.Normalize(number.GetString(), provider: true) : null;
+        if (string.IsNullOrEmpty(email) && phone == null) throw Unavailable();
+        var phoneConfirmed = user.TryGetProperty("phone_confirmed_at", out var phoneTime)
+            && phoneTime.ValueKind == JsonValueKind.String && phoneTime.TryGetDateTimeOffset(out _);
+        var displayName = string.IsNullOrEmpty(email) ? phone! : email.Split('@')[0];
         if (user.TryGetProperty("user_metadata", out var data) && data.ValueKind == JsonValueKind.Object
             && data.TryGetProperty("display_name", out var name) && name.ValueKind == JsonValueKind.String
             && !string.IsNullOrWhiteSpace(name.GetString())) displayName = name.GetString()!;
@@ -97,7 +100,10 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
                     if (status.GetString() == "verified") mfaEnabled = true;
                 }
             }
-            return new UserProfile(id, EmailAddress.Create(email), displayName, confirmed, isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id));
+            var contact = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("contact_phone", out var field)
+                && field.ValueKind == JsonValueKind.String ? PhoneNumber.Normalize(field.GetString()) : null;
+            return new UserProfile(id, string.IsNullOrEmpty(email) ? null : EmailAddress.Create(email), displayName, confirmed,
+                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact);
         }
         catch (DomainValidationException)
         {
@@ -128,11 +134,16 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
             || !data.TryGetProperty("user", out var user)) throw Unavailable();
         var profile = ReadUser(user, access.GetString());
         return new AuthSession(access.GetString()!, refresh.GetString()!, expiresIn,
-            new ProfileResponse(profile.Id, profile.Email.Value, profile.DisplayName, profile.EmailConfirmed, profile.IsAdmin, profile.MfaEnabled, profile.MfaVerified));
+            Flenta.Application.Features.Profile.ProfileService.ToResponse(profile));
     }
 
     private static ApplicationFailureException MapError(HttpStatusCode status, string code) => code switch
     {
+        "otp_expired" or "otp_disabled" => new(FailureKind.InvalidRequest, "auth.invalid_code", "Code invalid or expired."),
+        "phone_not_confirmed" => new(FailureKind.Forbidden, "auth.phone_not_confirmed", "Confirm your phone first."),
+        "phone_exists" => new(FailureKind.Conflict, "auth.registration_failed", "Registration could not be completed."),
+        "signup_disabled" => new(FailureKind.InvalidRequest, "auth.registration_disabled", "Registration unavailable."),
+        "user_not_found" => new(FailureKind.NotFound, "auth.user_not_found", "Account not found."),
         "email_not_confirmed" => new(FailureKind.Forbidden, "auth.email_not_confirmed", "Confirm your email before signing in."),
         "invalid_credentials" or "refresh_token_not_found" or "refresh_token_already_used" or "session_not_found" or "bad_jwt" =>
             new(FailureKind.Unauthorized, "auth.invalid_credentials", "Credentials or session are invalid. Sign in again."),
