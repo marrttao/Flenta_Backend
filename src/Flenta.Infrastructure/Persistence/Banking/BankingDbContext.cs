@@ -16,7 +16,9 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
     Set<TelegramProcessedUpdate>();
     public DbSet<TelegramLink> TelegramLinks => Set<TelegramLink>();
     public DbSet<TelegramLinkToken> TelegramLinkTokens => Set<TelegramLinkToken>();
-
+    
+    public DbSet<TelegramPasswordRecovery> TelegramPasswordRecoveries =>
+    Set<TelegramPasswordRecovery>();
 
     public DbSet<SavingsGoal> Goals => Set<SavingsGoal>();
     public DbSet<ExchangeQuote> Quotes => Set<ExchangeQuote>();

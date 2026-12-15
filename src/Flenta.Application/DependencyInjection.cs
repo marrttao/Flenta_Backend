@@ -41,6 +41,7 @@ public static class DependencyInjection
         services.AddScoped<TelegramLinkService>();
         services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
         services.AddScoped<TelegramUpdateHandler>();
+        services.AddScoped<TelegramPasswordRecoveryService>();
         return services;
     }
 }

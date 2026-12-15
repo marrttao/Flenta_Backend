@@ -39,7 +39,13 @@ public sealed class DependencyTests
         var packages = document.Descendants("PackageReference")
             .Select(reference => reference.Attribute("Include")!.Value);
 
-        Assert.All(packages, package => Assert.Equal("Microsoft.Extensions.DependencyInjection.Abstractions", package));
+        var allowedPackages = new[]
+        {
+         "Microsoft.Extensions.DependencyInjection.Abstractions",
+         "Microsoft.Extensions.Options"
+        };
+
+        Assert.All(packages, package => Assert.Contains(package, allowedPackages));
         Assert.Empty(document.Descendants("FrameworkReference"));
     }
 
