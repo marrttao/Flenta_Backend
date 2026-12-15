@@ -87,14 +87,14 @@ internal sealed class PostgresTelegramLinkRepository(
 
             if (recovery is not null)
             {
-                if (now - recovery.LastRequestedAt < TimeSpan.FromSeconds(60))
+                if (now - recovery.LastRequestedAt < TimeSpan.FromSeconds(10))
                 {
                     await transaction.CommitAsync(cancellationToken);
                     return TelegramRecoveryCreationResult.Cooldown;
                 }
 
                 if (now - recovery.WindowStartedAt < TimeSpan.FromHours(1) &&
-                    recovery.RequestsInWindow >= 3)
+                    recovery.RequestsInWindow >= 10)
                 {
                     await transaction.CommitAsync(cancellationToken);
                     return TelegramRecoveryCreationResult.LimitReached;
