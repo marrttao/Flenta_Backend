@@ -11,7 +11,10 @@ using Npgsql;
 namespace Flenta.Infrastructure.Telegram;
 
 internal sealed class PostgresTelegramLinkRepository(
-    BankingDbContext db) : ITelegramLinkRepository
+    BankingDbContext db) :
+    ITelegramLinkRepository,
+    ITelegramPasswordRecoveryRepository
+
 {
     public Task<TelegramLinkInfo?> GetLinkAsync(
         Guid userId,
@@ -30,6 +33,150 @@ internal sealed class PostgresTelegramLinkRepository(
                 .SingleOrDefaultAsync(cancellationToken));
     }
 
+
+    public Task<TelegramRecoveryTarget?> FindRecoveryTargetByPhoneAsync(
+        string phoneNumber,
+        CancellationToken cancellationToken)
+    {
+        ValidatePhoneNumber(phoneNumber);
+
+        return StorageAsync(() =>
+            db.TelegramLinks
+                .AsNoTracking()
+                .Where(x => x.PhoneNumber == phoneNumber)
+                .Select(x => new TelegramRecoveryTarget(
+                    x.UserId,
+                    x.ChatId))
+                .SingleOrDefaultAsync(cancellationToken));
+    }
+
+    public Task<TelegramRecoveryCreationResult> CreateOrReplaceRecoveryAsync(
+        Guid userId,
+        string codeHash,
+        DateTimeOffset now,
+        DateTimeOffset expiresAt,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+            throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+
+        if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
+            throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
+
+        if (expiresAt <= now)
+            throw new ArgumentException("Expiration must be after creation.");
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+
+            var linked = await db.TelegramLinks
+                .AnyAsync(x => x.UserId == userId, cancellationToken);
+
+            if (!linked)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return TelegramRecoveryCreationResult.NotLinked;
+            }
+
+            var recovery = await db.TelegramPasswordRecoveries
+                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+
+            if (recovery is not null)
+            {
+                if (now - recovery.LastRequestedAt < TimeSpan.FromSeconds(60))
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                    return TelegramRecoveryCreationResult.Cooldown;
+                }
+
+                if (now - recovery.WindowStartedAt < TimeSpan.FromHours(1) &&
+                    recovery.RequestsInWindow >= 3)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                    return TelegramRecoveryCreationResult.LimitReached;
+                }
+
+                recovery.Issue(codeHash, now, expiresAt);
+            }
+            else
+            {
+                db.TelegramPasswordRecoveries.Add(
+                    new TelegramPasswordRecovery(
+                        userId,
+                        codeHash,
+                        now,
+                        expiresAt));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return TelegramRecoveryCreationResult.Created;
+        });
+    }
+
+    public Task<bool> TryConsumeRecoveryAsync(
+        Guid userId,
+        string codeHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty)
+            throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+
+        if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
+            throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
+
+        return StorageAsync(async () =>
+        {
+            await using var transaction =
+                await db.Database.BeginTransactionAsync(cancellationToken);
+
+            await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+
+            var recovery = await db.TelegramPasswordRecoveries
+                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+
+            if (recovery is null || !recovery.IsUsable(now))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return false;
+            }
+
+            var expected = Encoding.ASCII.GetBytes(recovery.CodeHash);
+            var supplied = Encoding.ASCII.GetBytes(codeHash);
+
+            var matches = CryptographicOperations.FixedTimeEquals(
+                expected,
+                supplied);
+
+            CryptographicOperations.ZeroMemory(expected);
+            CryptographicOperations.ZeroMemory(supplied);
+
+            if (!matches)
+            {
+                recovery.RegisterFailedAttempt();
+
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                return false;
+            }
+
+            recovery.Consume(now);
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return true;
+        });
+    }
+
+
     public Task<bool> UnlinkAsync(
         Guid userId,
         CancellationToken cancellationToken)
@@ -43,6 +190,9 @@ internal sealed class PostgresTelegramLinkRepository(
                 await db.Database.BeginTransactionAsync(cancellationToken);
 
             await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+
+            var recovery = await db.TelegramPasswordRecoveries
+          .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
 
             var link = await db.TelegramLinks
                 .FirstOrDefaultAsync(

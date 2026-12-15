@@ -82,5 +82,39 @@ public sealed partial class BankingDbContext
         processedUpdate.Property(x => x.ProcessedAt);
 
         processedUpdate.HasIndex(x => x.LeaseExpiresAt);
+
+        var recovery = model.Entity<TelegramPasswordRecovery>();
+
+        recovery.ToTable("telegram_password_recoveries", "banking");
+        recovery.HasKey(x => x.UserId);
+
+        recovery.Property(x => x.UserId)
+            .ValueGeneratedNever();
+
+        recovery.Property(x => x.CodeHash)
+            .HasMaxLength(64)
+            .IsRequired();
+
+        recovery.Property(x => x.CreatedAt)
+            .IsRequired();
+
+        recovery.Property(x => x.ExpiresAt)
+            .IsRequired();
+
+        recovery.Property(x => x.FailedAttempts)
+            .IsRequired();
+
+        recovery.Property(x => x.ConsumedAt);
+
+        recovery.Property(x => x.LastRequestedAt)
+            .IsRequired();
+
+        recovery.Property(x => x.WindowStartedAt)
+            .IsRequired();
+
+        recovery.Property(x => x.RequestsInWindow)
+            .IsRequired();
+
+        recovery.HasIndex(x => x.ExpiresAt);
     }
 }

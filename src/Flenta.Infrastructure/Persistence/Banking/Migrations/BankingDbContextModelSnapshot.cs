@@ -1037,6 +1037,44 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                     b.ToTable("telegram_link_tokens", "banking");
                 });
 
+            modelBuilder.Entity("Flenta.Infrastructure.Persistence.Banking.TelegramPasswordRecovery", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("LastRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("RequestsInWindow")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("WindowStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.ToTable("telegram_password_recoveries", "banking");
+                });
+
             modelBuilder.Entity("Flenta.Infrastructure.Persistence.Banking.TelegramProcessedUpdate", b =>
                 {
                     b.Property<long>("UpdateId")

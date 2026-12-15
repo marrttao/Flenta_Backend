@@ -17,7 +17,6 @@ using Microsoft.Extensions.Options;
 using Flenta.Infrastructure.Telegram;
 using Flenta.Application.Abstractions.Telegram;
 
-
 namespace Flenta.Infrastructure;
 
 public static class DependencyInjection
@@ -46,6 +45,10 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(15);
             client.MaxResponseContentBufferSize = 8 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+
+        services.AddScoped<ISupabasePasswordReset>(
+             provider => provider.GetRequiredService<SupabaseAdminDirectory>());
+            
         services.AddScoped<Flenta.Application.Abstractions.Admin.IAdminRepository, PostgresAdminRepository>();
         services.AddOptions<DiditOptions>().BindConfiguration("Didit")
             .Validate(options => !options.Enabled || options.Configured, "Enabled Didit requires an API key, webhook secret and Workflow ID.")
@@ -72,7 +75,16 @@ public static class DependencyInjection
              builder.UseNpgsql(string.IsNullOrWhiteSpace(connection) ? null : connection);
             });
 
-        services.AddScoped<ITelegramLinkRepository, PostgresTelegramLinkRepository>();
+        services.AddScoped<PostgresTelegramLinkRepository>();
+
+        services.AddScoped<ITelegramLinkRepository>(
+             sp => sp.GetRequiredService<PostgresTelegramLinkRepository>());
+
+            services.AddScoped<ITelegramPasswordRecoveryRepository>(
+                sp => sp.GetRequiredService<PostgresTelegramLinkRepository>());
+
+        services.AddOptions<Flenta.Application.Features.Telegram.TelegramPasswordRecoveryOptions>()
+             .BindConfiguration("TelegramPasswordRecovery");
 
         services.AddOptions<TelegramOptions>()
             .BindConfiguration("Telegram")

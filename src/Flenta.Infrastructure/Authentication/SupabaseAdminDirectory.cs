@@ -5,6 +5,8 @@ using System.Text.Json;
 using Flenta.Application.Features.Auth;
 using Flenta.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
+using Flenta.Application.Abstractions;
+using System.Net.Http.Json;
 
 namespace Flenta.Infrastructure.Authentication;
 
@@ -12,6 +14,7 @@ internal sealed record DirectoryUser(Guid Id, string DisplayName, string? Email,
 internal sealed record DirectoryPage(IReadOnlyList<DirectoryUser> Users, int Total);
 
 internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<SupabaseOptions> supabase, IOptions<AdminOptions> admin)
+    : ISupabasePasswordReset
 {
     public async Task<DirectoryPage> ListAsync(int page, int pageSize, string email, CancellationToken ct)
     {
@@ -25,6 +28,57 @@ internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<Supabas
                 || users.GetArrayLength() > pageSize || users.GetArrayLength() > total.Value) throw Unavailable();
             return new DirectoryPage(users.EnumerateArray().Select(ReadUser).ToArray(), total.Value);
         }
+    }
+
+    public async Task SetPasswordAsync(
+    Guid userId,
+    string newPassword,
+    CancellationToken cancellationToken)
+    {
+    if (!supabase.Value.Enabled ||
+        string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
+    {
+        throw Unavailable();
+    }
+
+    using var request = new HttpRequestMessage(
+        HttpMethod.Put,
+        $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users/{userId:D}");
+
+    request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
+
+    if (!admin.Value.SupabaseSecretKey.StartsWith(
+            "sb_secret_", StringComparison.Ordinal))
+    {
+        request.Headers.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            admin.Value.SupabaseSecretKey);
+    }
+
+    request.Content = JsonContent.Create(new { password = newPassword });
+
+    try
+    {
+        using var response = await client.SendAsync(request, cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new ApplicationFailureException(
+                FailureKind.RateLimited,
+                "admin.rate_limited",
+                "The password reset service is busy. Try again later.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+            throw Unavailable();
+    }
+    catch (Exception failure) when (
+        failure is HttpRequestException or IOException ||
+        failure is OperationCanceledException &&
+        !cancellationToken.IsCancellationRequested)
+    {
+        throw Unavailable();
+    }
     }
 
     public async Task<IReadOnlyList<DirectoryUser>> AllAsync(CancellationToken ct)
