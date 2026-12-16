@@ -31,7 +31,7 @@ public sealed class DiditClientTests
         using var body = JsonDocument.Parse(creation.Body);
         Assert.Equal(KycVerification.ExternalId(KycProfiles.Alice), body.RootElement.GetProperty("vendor_data").GetString());
         Assert.Equal(KycTestProvider.WorkflowId, body.RootElement.GetProperty("workflow_id").GetString());
-        Assert.Equal("UKR", body.RootElement.GetProperty("expected_details").GetProperty("id_country").GetString());
+        Assert.False(body.RootElement.TryGetProperty("expected_details", out _)); // Sandbox documents are not Ukrainian
         Assert.False(body.RootElement.TryGetProperty("sandbox_scenario", out _));
         Assert.Equal(2, handler.Requests.Count);
     }
@@ -58,17 +58,40 @@ public sealed class DiditClientTests
     [InlineData("UKR", "ID_CARD", "Approved", "passive", "Approved", true)]
     [InlineData("UKR", "Passport", "Approved", "PASSIVE", "Approved", true)]
     [InlineData("UKR", "ID", "Approved", "PASSIVE", "Approved", true)]
-    [InlineData("POL", "PASSPORT", "Approved", "PASSIVE", "Approved", false)]
     [InlineData("UKR", "DRIVERS", "Approved", "PASSIVE", "Approved", false)]
     [InlineData("UKR", "ID_CARD", "Declined", "PASSIVE", "Approved", false)]
     [InlineData("UKR", "ID_CARD", "Approved", "ACTIVE_3D", "Approved", false)]
     [InlineData("UKR", "ID_CARD", "Approved", "PASSIVE", "Declined", false)]
-    public async Task Approval_requires_Ukrainian_identity_passive_liveness_and_face_match(string country, string document, string liveness, string method, string face, bool expected)
+    public async Task Approval_requires_allowed_document_passive_liveness_and_face_match(string country, string document, string liveness, string method, string face, bool expected)
     {
         using var handler = new Handler { Country = country, DocumentType = document, Liveness = liveness, Method = method, Face = face };
         using var http = new HttpClient(handler);
         var result = await new DiditClient(http, Options.Create(Settings())).GetSessionAsync(KycTestProvider.SessionId, default);
         Assert.Equal(expected, result.RequirementsMet);
+    }
+
+    [Theory]
+    [InlineData("POL", true)]
+    [InlineData("BRA", true)]
+    public async Task Sandbox_accepts_generated_non_Ukrainian_documents(string country, bool expected)
+    {
+        using var handler = new Handler { Country = country }; using var http = new HttpClient(handler);
+        var result = await new DiditClient(http, Options.Create(Settings())).GetSessionAsync(KycTestProvider.SessionId, default);
+        Assert.Equal(expected, result.RequirementsMet);
+    }
+
+    [Theory]
+    [InlineData("POL", false)]
+    [InlineData("UKR", true)]
+    public async Task Live_mode_requires_Ukrainian_identity_and_sends_expected_country(string country, bool expected)
+    {
+        var settings = Settings(); settings.Sandbox = false;
+        using var handler = new Handler { Country = country, Env = "live" }; using var http = new HttpClient(handler);
+        var client = new DiditClient(http, Options.Create(settings));
+        Assert.Equal(expected, (await client.GetSessionAsync(KycTestProvider.SessionId, default)).RequirementsMet);
+        await client.CreateSessionAsync(KycVerification.ExternalId(KycProfiles.Alice), default);
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post).Body);
+        Assert.Equal("UKR", body.RootElement.GetProperty("expected_details").GetProperty("id_country").GetString());
     }
 
     [Theory]
@@ -139,6 +162,7 @@ public sealed class DiditClientTests
         public string Liveness { get; init; } = "Approved";
         public string Method { get; init; } = "PASSIVE";
         public string Face { get; init; } = "Approved";
+        public string Env { get; init; } = "sandbox";
         public string? Missing { get; init; }
         public string? Changed { get; init; }
         public HttpStatusCode? Failure { get; init; }
@@ -153,7 +177,7 @@ public sealed class DiditClientTests
                 ["session_id"] = Changed == "session" ? Guid.NewGuid().ToString("D") : KycTestProvider.SessionId,
                 ["workflow_id"] = Changed == "workflow" ? Guid.NewGuid().ToString("D") : KycTestProvider.WorkflowId,
                 ["vendor_data"] = KycVerification.ExternalId(Changed == "vendor" ? KycProfiles.Bob : KycProfiles.Alice),
-                ["environment"] = Changed == "environment" ? "live" : "sandbox", ["status"] = Status,
+                ["environment"] = Changed == "environment" ? "live" : Env, ["status"] = Status,
                 ["session_url"] = SessionUrl,
                 ["id_verifications"] = new[] { new { status = "Approved", issuing_state = Country, document_type = DocumentType } },
                 ["liveness_checks"] = new[] { new { status = Liveness, method = Method } },
