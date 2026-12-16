@@ -8,7 +8,8 @@ public interface IIdentityProvider
     Task<AuthSession> LoginAsync(string email, string password, CancellationToken cancellationToken);
     Task<AuthSession> RefreshAsync(string refreshToken, CancellationToken cancellationToken);
     Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken);
-    Task SendRecoveryEmailAsync(string email, string codeChallenge, CancellationToken cancellationToken);
+    Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken);
+    Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken);
     Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken);
     Task LogoutAsync(string accessToken, CancellationToken cancellationToken);
 }
