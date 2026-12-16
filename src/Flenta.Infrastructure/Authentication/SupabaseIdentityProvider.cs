@@ -26,11 +26,14 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
     public async Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken) =>
         SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=pkce", new { auth_code = code, code_verifier = codeVerifier }, null, cancellationToken));
 
-    public async Task SendRecoveryEmailAsync(string email, string codeChallenge, CancellationToken cancellationToken)
+        public async Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken)
     {
-        await client.SendAsync(HttpMethod.Post, "recover?redirect_to=" + Uri.EscapeDataString(client.RedirectTo("/auth/reset-password")),
-            new { email, code_challenge = codeChallenge, code_challenge_method = "s256" }, null, cancellationToken);
+        await client.SendAsync(HttpMethod.Post, "recover", new { email }, null, cancellationToken);
     }
+
+    public async Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken) =>
+        SupabaseAuthClient.ReadSession(await client.SendAsync(
+            HttpMethod.Post, "verify", new { email, token = code, type = "recovery" }, null, cancellationToken));
 
     public async Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken)
     {

@@ -97,15 +97,70 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
-    public async Task Recovery_uses_PKCE_and_a_generic_non_enumerating_response()
+    public async Task Recovery_sends_OTP_and_returns_a_generic_non_enumerating_response()
     {
-        var provider = new ProviderHandler();
-        using var host = CreateHost(provider);
-        using var client = host.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/auth/recover", new { email = "unknown@example.com", codeChallenge = new string('a', 43) });
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-        Assert.Contains("If the address is registered", await response.Content.ReadAsStringAsync());
-        Assert.Contains(provider.Requests, r => r.Path.Contains("recover?redirect_to=", StringComparison.Ordinal));
+    var provider = new ProviderHandler();
+    using var host = CreateHost(provider);
+    using var client = host.CreateClient();
+
+    using var response = await client.PostAsJsonAsync(
+        "/api/auth/recover",
+        new { email = "unknown@example.com" });
+
+    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+    Assert.Contains(
+        "If the address is registered",
+        await response.Content.ReadAsStringAsync());
+
+    var request = Assert.Single(provider.Requests);
+    Assert.EndsWith("/recover", request.Path);
+
+    using var body = JsonDocument.Parse(request.Body);
+    Assert.Equal(
+        "unknown@example.com",
+        body.RootElement.GetProperty("email").GetString());
+    Assert.False(body.RootElement.TryGetProperty("code_challenge", out _));
+    }
+
+    [Fact]
+    public async Task Recovery_verification_sends_the_email_code_to_supabase_and_returns_a_session()
+    {
+    var provider = new ProviderHandler();
+    using var host = CreateHost(provider);
+    using var client = host.CreateClient();
+
+    using var response = await client.PostAsJsonAsync(
+        "/api/auth/verify-recovery",
+        new { email = "test@example.com", code = "123456" });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+    var session = await response.Content.ReadFromJsonAsync<AuthSession>();
+    Assert.NotNull(session);
+    Assert.Equal("access-fixture", session.AccessToken);
+
+    var request = Assert.Single(provider.Requests);
+    Assert.EndsWith("/verify", request.Path);
+
+    using var body = JsonDocument.Parse(request.Body);
+    Assert.Equal("test@example.com", body.RootElement.GetProperty("email").GetString());
+    Assert.Equal("123456", body.RootElement.GetProperty("token").GetString());
+    Assert.Equal("recovery", body.RootElement.GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task Recovery_verification_rejects_invalid_code_before_contacting_the_provider()
+    {
+    var provider = new ProviderHandler();
+    using var host = CreateHost(provider);
+    using var client = host.CreateClient();
+
+    using var response = await client.PostAsJsonAsync(
+        "/api/auth/verify-recovery",
+        new { email = "test@example.com", code = "12a456" });
+
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    Assert.Empty(provider.Requests);
     }
 
     [Fact]
@@ -384,6 +439,15 @@ public sealed class AuthenticationTests
             {
                 access_token = "access-fixture", refresh_token = "rotated-refresh-fixture", expires_in = 3600, user = User()
             });
+
+            if (path.EndsWith("/verify", StringComparison.Ordinal)) return Json(HttpStatusCode.OK, new
+            {
+                access_token = "access-fixture",
+                refresh_token = "rotated-refresh-fixture",
+                expires_in = 3600,
+                user = User()
+            });
+
             if (path.Contains("signup?", StringComparison.Ordinal)) return Json(HttpStatusCode.OK, User());
             if (path.EndsWith("/user", StringComparison.Ordinal))
             {

@@ -325,6 +325,7 @@ internal sealed class TestIdentity : IIdentityProvider
         refreshToken == "bob-refresh" ? LoginAsync("bob@example.com", "confirm-card-password", cancellationToken)
             : throw new ApplicationFailureException(FailureKind.Unauthorized, "auth.invalid", "Invalid refresh token.");
     public Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task SendRecoveryEmailAsync(string email, string codeChallenge, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken) => throw new NotSupportedException();
 }

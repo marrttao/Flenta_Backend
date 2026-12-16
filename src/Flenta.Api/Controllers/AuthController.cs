@@ -65,7 +65,6 @@ public sealed class AuthController(
     {
         await authentication.RecoverAsync(
             request.Email,
-            request.CodeChallenge,
             cancellationToken);
 
         return Accepted(new
@@ -73,6 +72,15 @@ public sealed class AuthController(
             message = "If the address is registered, a recovery email will be sent."
         });
     }
+
+    [AllowAnonymous, HttpPost("verify-recovery")]
+    public Task<AuthSession> VerifyRecovery(
+        VerifyRecoveryRequest request,
+        CancellationToken cancellationToken) =>
+        authentication.VerifyRecoveryCodeAsync(
+            request.Email,
+            request.Code,
+            cancellationToken);
 
     [AllowAnonymous, HttpPost("telegram-recovery/request")]
     public async Task<IActionResult> RequestTelegramRecovery(
@@ -163,8 +171,11 @@ public sealed record ExchangeRequest(
     [Required, StringLength(128, MinimumLength = 43)] string CodeVerifier);
 
 public sealed record RecoveryRequest(
+    [Required, StringLength(254)] string Email);
+
+public sealed record VerifyRecoveryRequest(
     [Required, StringLength(254)] string Email,
-    [Required, StringLength(43, MinimumLength = 43)] string CodeChallenge);
+    [Required, StringLength(6, MinimumLength = 6)] string Code);
 
 public sealed record PasswordRequest(
     [Required, StringLength(128, MinimumLength = 12)] string NewPassword);

@@ -51,11 +51,23 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
         throw new ApplicationFailureException(FailureKind.Forbidden, "auth.blocked", "Account blocked. Contact support.");
     }
 
-    public Task RecoverAsync(string email, string codeChallenge, CancellationToken cancellationToken)
+    public Task RecoverAsync(string email, CancellationToken cancellationToken)
     {
-        var address = EmailAddress.Create(email);
-        ValidateChallenge(codeChallenge);
-        return identityProvider.SendRecoveryEmailAsync(address.Value, codeChallenge, cancellationToken);
+    var address = EmailAddress.Create(email);
+    return identityProvider.SendRecoveryEmailAsync(address.Value, cancellationToken);
+    }
+
+    public async Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken)
+    {
+    var address = EmailAddress.Create(email);
+
+    if (code is null || !RecoveryCodePattern().IsMatch(code))
+    {
+        throw new DomainValidationException("auth.invalid_code", "A valid six-digit recovery code is required.");
+    }
+
+    var session = await identityProvider.VerifyRecoveryCodeAsync(address.Value, code, cancellationToken);
+    return await RequireActiveAsync(session, cancellationToken);
     }
 
     public Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken)
@@ -89,6 +101,9 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
             throw new DomainValidationException($"auth.invalid_{field}", $"A valid {field} is required.");
         }
     }
+
+    [GeneratedRegex(@"\A[0-9]{6}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex RecoveryCodePattern();
 
     [GeneratedRegex(@"\A[A-Za-z0-9_-]{43}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ChallengePattern();
