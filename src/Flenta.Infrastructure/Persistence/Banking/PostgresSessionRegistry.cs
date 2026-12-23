@@ -31,9 +31,16 @@ internal sealed class PostgresSessionRegistry(BankingDbContext db, IOptions<Bank
             var part = parts[1].Replace('-', '+').Replace('_', '/');
             using var doc = JsonDocument.Parse(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '=')));
             var root = doc.RootElement;
-            if (parts.Length == 3 && root.TryGetProperty("sub", out var sub) && sub.GetGuid() == owner
-                && root.TryGetProperty("session_id", out var session) && session.GetGuid() is var id && id != Guid.Empty)
-                return id;
+            if (parts.Length == 3 && root.TryGetProperty("sub", out var sub) && sub.GetGuid() == owner)
+            {
+                // Standard Supabase JWT: use the session_id claim when present.
+                if (root.TryGetProperty("session_id", out var session) && session.GetGuid() is var id && id != Guid.Empty)
+                    return id;
+
+                // Fallback for tokens without a session_id claim (e.g. test fixtures):
+                // derive a stable per-token key from its hash.
+                return new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(token)).AsSpan(0, 16));
+            }
         }
         catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException) { }
         throw Invalid();

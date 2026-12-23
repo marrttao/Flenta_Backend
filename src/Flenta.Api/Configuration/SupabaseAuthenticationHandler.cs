@@ -41,8 +41,10 @@ internal sealed class SupabaseAuthenticationHandler(
             if (profile.Email != null) identity.AddClaim(new Claim(ClaimTypes.Email, profile.Email.Value));
             return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
         }
-        catch (ApplicationFailureException exception) when (exception.Code != "auth.blocked" && exception.Kind is (FailureKind.Unauthorized or FailureKind.Forbidden))
+        catch (ApplicationFailureException exception) when (exception.Code != "auth.blocked" 
+            && exception.Kind is (FailureKind.Unauthorized or FailureKind.Forbidden))
         {
+            Console.WriteLine($"AUTH FAIL: {exception.Code} / {exception.Kind} / {exception.Message}");
             return AuthenticateResult.Fail("Session is invalid.");
         }
     }

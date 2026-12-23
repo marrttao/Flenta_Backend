@@ -32,9 +32,11 @@ public sealed class MfaController(ISecondFactorProvider provider, ICurrentUser u
     }
     private void RequireCurrentAssurance()
     {
-        if (user.Profile.MfaEnabled && !user.Profile.MfaVerified) throw new ApplicationFailureException(FailureKind.Forbidden, "auth.mfa_required", "Confirm your authenticator code first.");
+        if (user.Profile.MfaEnabled && !user.Profile.MfaVerified)
+            throw new ApplicationFailureException(FailureKind.Forbidden, "auth.mfa_required", "Confirm your authenticator code first.");
     }
 }
+
 public sealed record MfaCodeRequest(Guid FactorId, [Required, RegularExpression("^[0-9]{6}$")] string Code);
 [ApiController, Authorize(Policy = KycPolicies.Onboarding), Route("api/auth/sessions"), EnableRateLimiting("sessions")]
 public sealed class SessionsController(ISecondFactorProvider provider, ICurrentUser user, ISessionRegistry sessions) : ControllerBase
@@ -53,8 +55,15 @@ public sealed class SessionsController(ISecondFactorProvider provider, ICurrentU
     [HttpPost("sign-out-others")]
     public async Task<IActionResult> Others(CancellationToken ct)
     {
+        RequireCurrentAssurance();
         await provider.SignOutOthersAsync(user.AccessToken, ct);
         await sessions.SignOutAsync(user.Profile.Id, user.AccessToken, true, ct);
         return NoContent();
+    }
+
+    private void RequireCurrentAssurance()
+    {
+        if (user.Profile.MfaEnabled && !user.Profile.MfaVerified)
+            throw new ApplicationFailureException(FailureKind.Forbidden, "auth.mfa_required", "Confirm your authenticator code first.");
     }
 }

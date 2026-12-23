@@ -2,10 +2,13 @@ using Flenta.Application.Features.Admin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Flenta.Api.Configuration;
+using Flenta.Domain.Entities;
+using Flenta.Application.Features.Auth;
 
 namespace Flenta.Api.Controllers;
 
-[ApiController, Authorize(Policy = "Admin"), Route("api/admin"), EnableRateLimiting("banking")]
+[ApiController, Authorize(Policy = "Admin"), Route("api/admin"), EnableRateLimiting("banking"), RequireMfa]
 public sealed class AdminController(AdminService admin) : ControllerBase
 {
     [HttpGet("access")]
