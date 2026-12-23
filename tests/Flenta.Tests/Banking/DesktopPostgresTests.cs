@@ -267,5 +267,10 @@ public sealed partial class PostgresApiTests
         public Task SendRecoveryEmailAsync(string e, CancellationToken ct) => throw new NotSupportedException();
         public Task<AuthSession> VerifyRecoveryCodeAsync(string e, string code, CancellationToken ct) => throw new NotSupportedException();
         public Task ChangePasswordAsync(string t, string p, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<AuthSession> RegisterPendingAsync(
+            string e, string p, string d, string f,
+            DateOnly dob, string? cp, string t,
+            CancellationToken ct) => throw new NotSupportedException();
     }
 }

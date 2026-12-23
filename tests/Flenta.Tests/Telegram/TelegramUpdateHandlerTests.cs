@@ -460,4 +460,10 @@ internal sealed class TelegramMemoryStore : ITelegramLinkRepository
 
         return Task.FromResult(CompletionResult);
     }
+
+    public Task DeleteLinkTokensAsync(Guid userId, CancellationToken ct)
+        => Task.CompletedTask;
+
+    public Task<Guid?> FindUserIdByPhoneAsync(string phoneNumber, CancellationToken cancellationToken)
+        => Task.FromResult<Guid?>(null);
 }
