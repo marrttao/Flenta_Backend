@@ -164,4 +164,186 @@ internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<Supabas
 
     private static ApplicationFailureException Unavailable() =>
         new(FailureKind.Unavailable, "admin.directory_unavailable", "Client information is temporarily unavailable. Try again later.");
+
+    public async Task<Guid> CreateUserAsync(string email, string password, string displayName,
+        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken ct)
+    {
+        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
+            throw Unavailable();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users");
+        request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
+        if (!admin.Value.SupabaseSecretKey.StartsWith("sb_secret_", StringComparison.Ordinal))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Value.SupabaseSecretKey);
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["email"] = email,
+            ["password"] = password,
+            ["email_confirm"] = true,
+            ["user_metadata"] = new
+            {
+                display_name = displayName,
+                full_name = fullName,
+                date_of_birth = dateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                contact_phone = contactPhone,
+                tax_number = taxNumber,
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(contactPhone))
+        {
+            payload["phone"] = contactPhone;
+            payload["phone_confirm"] = true;
+        }
+
+        request.Content = JsonContent.Create(payload);
+
+        try
+        {
+            using var response = await client.SendAsync(request, ct);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                throw new ApplicationFailureException(FailureKind.RateLimited, "admin.rate_limited", "The registration service is busy. Try again later.");
+
+            if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
+            {
+                string? errorCode = null;
+                try
+                {
+                    var body = await response.Content.ReadAsStringAsync(ct);
+                    if (!string.IsNullOrEmpty(body))
+                    {
+                        using var err = JsonDocument.Parse(body);
+                        if (err.RootElement.ValueKind == JsonValueKind.Object
+                            && err.RootElement.TryGetProperty("error_code", out var ec)
+                            && ec.ValueKind == JsonValueKind.String)
+                        {
+                            errorCode = ec.GetString();
+                        }
+                    }
+                }
+                catch (JsonException) { }
+
+                if (errorCode is "email_exists" or "user_already_exists")
+                    throw new EmailAlreadyExistsException();
+
+                throw new ApplicationFailureException(FailureKind.Conflict, "auth.registration_failed", "Registration could not be completed.");
+            }
+
+            if (!response.IsSuccessStatusCode) throw Unavailable();
+
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            if (json.RootElement.ValueKind != JsonValueKind.Object
+                || !json.RootElement.TryGetProperty("id", out var idEl)
+                || idEl.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(idEl.GetString(), out var id) || id == Guid.Empty)
+                throw Unavailable();
+            return id;
+        }
+        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
+            || failure is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            throw Unavailable();
+        }
+    }
+
+    public async Task<AuthSession> CreateSessionAsync(Guid userId, CancellationToken ct)
+    {
+        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
+            throw Unavailable();
+
+        using var userRequest = new HttpRequestMessage(HttpMethod.Get,
+            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users/{userId:D}");
+        AddAdminHeaders(userRequest);
+
+        string? email;
+        try
+        {
+            using var userResponse = await client.SendAsync(userRequest, ct);
+            if (!userResponse.IsSuccessStatusCode) throw Unavailable();
+            using var userJson = await JsonDocument.ParseAsync(
+                await userResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            email = userJson.RootElement.TryGetProperty("email", out var emailEl)
+                && emailEl.ValueKind == JsonValueKind.String ? emailEl.GetString() : null;
+        }
+        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
+            || failure is OperationCanceledException && !ct.IsCancellationRequested)
+        { throw Unavailable(); }
+        if (string.IsNullOrWhiteSpace(email)) throw Unavailable();
+
+        using var linkRequest = new HttpRequestMessage(HttpMethod.Post,
+            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/generate_link");
+        AddAdminHeaders(linkRequest);
+        linkRequest.Content = JsonContent.Create(new { type = "magiclink", email });
+
+        string emailOtp;
+        try
+        {
+            using var linkResponse = await client.SendAsync(linkRequest, ct);
+            if (!linkResponse.IsSuccessStatusCode) throw Unavailable();
+            using var linkJson = await JsonDocument.ParseAsync(
+                await linkResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            if (!linkJson.RootElement.TryGetProperty("email_otp", out var otpEl)
+                || otpEl.ValueKind != JsonValueKind.String) throw Unavailable();
+            emailOtp = otpEl.GetString() ?? throw Unavailable();
+        }
+        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
+            || failure is OperationCanceledException && !ct.IsCancellationRequested)
+        { throw Unavailable(); }
+
+        using var verifyRequest = new HttpRequestMessage(HttpMethod.Post,
+            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/verify");
+        verifyRequest.Headers.Add("apikey", supabase.Value.PublishableKey);
+        verifyRequest.Content = JsonContent.Create(new { email, token = emailOtp, type = "magiclink" });
+
+        try
+        {
+            using var verifyResponse = await client.SendAsync(verifyRequest, ct);
+            if (!verifyResponse.IsSuccessStatusCode) throw Unavailable();
+            using var verifyJson = await JsonDocument.ParseAsync(
+                await verifyResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            return SupabaseAuthClient.ReadSession(verifyJson.RootElement);
+        }
+        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
+            || failure is OperationCanceledException && !ct.IsCancellationRequested)
+        { throw Unavailable(); }
+    }
+
+    private void AddAdminHeaders(HttpRequestMessage request)
+    {
+        request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
+        if (!admin.Value.SupabaseSecretKey.StartsWith("sb_secret_", StringComparison.Ordinal))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Value.SupabaseSecretKey);
+    }
+
+    public async Task<string?> GetEmailAsync(Guid userId, CancellationToken ct)
+    {
+        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
+            throw Unavailable();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users/{userId:D}");
+        AddAdminHeaders(request);
+
+        try
+        {
+            using var response = await client.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode) throw Unavailable();
+
+            using var json = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+
+            return json.RootElement.TryGetProperty("email", out var emailEl)
+                && emailEl.ValueKind == JsonValueKind.String
+                ? emailEl.GetString()
+                : null;
+        }
+        catch (Exception failure) when (
+            failure is HttpRequestException or IOException or JsonException ||
+            failure is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            throw Unavailable();
+        }
+    }
 }

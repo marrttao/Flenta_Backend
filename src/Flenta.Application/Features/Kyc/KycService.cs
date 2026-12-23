@@ -1,3 +1,5 @@
+using Flenta.Domain.Exceptions;
+using Flenta.Domain.ValueObjects;
 using Flenta.Application.Abstractions;
 using Flenta.Application.Abstractions.Kyc;
 using Flenta.Application.Features.Auth;
@@ -7,6 +9,8 @@ namespace Flenta.Application.Features.Kyc;
 
 public sealed record KycStatusResponse(string Provider, string Status, bool CanAccess, bool Sandbox, string? FailureCode, DateTimeOffset? UpdatedAt);
 public sealed record KycSessionResponse(string SessionId, string Url, bool Sandbox);
+public sealed record SavePersonalDetailsRequest(string FullName, string TaxNumber, string DocumentType, string DocumentNumber, DateOnly DateOfIssue, string IssuingAuthority);
+public sealed record KycPersonalDetailsResponse(string FullName, string TaxNumber, string DocumentType, string DocumentNumber, DateOnly DateOfIssue, string IssuingAuthority, DateTimeOffset UpdatedAt);
 
 public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfWork, IKycProvider provider, ICurrentUser user, IClock clock, IIdentityVault vault)
 {
@@ -23,26 +27,50 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
     {
         RequireEmail();
         var configuration = provider.Configuration;
+
         return unitOfWork.ExecuteAsync(user.Profile.Id, async token =>
         {
             var previous = await repository.GetAsync(user.Profile.Id, configuration.Name, true, token);
             if (previous is not null) RequireConfiguration(previous, configuration);
-            var verification = previous;
-            if (verification is null || verification.Status == KycStatus.Expired
-                || verification.Status == KycStatus.NeedsResubmission && verification.FailureCode == "kyc.requirements_not_met")
+
+            KycVerification verification;
+
+            if (previous is null
+                || previous.Status == KycStatus.Expired
+                || previous.Status == KycStatus.Rejected
+                || (previous.Status == KycStatus.NeedsResubmission
+                    && previous.FailureCode == "kyc.requirements_not_met"))
             {
-                verification = new KycVerification(user.Profile.Id, configuration.ConfigurationId, configuration.Sandbox, clock.UtcNow,
-                    configuration.Name, (previous?.AttemptNumber ?? 0) + 1);
+                verification = new KycVerification(
+                    user.Profile.Id,
+                    configuration.ConfigurationId,
+                    configuration.Sandbox,
+                    clock.UtcNow,
+                    configuration.Name,
+                    (previous?.AttemptNumber ?? 0) + 1);
+
                 repository.Add(verification);
             }
+            else
+            {
+                verification = previous;
+            }
+
             var change = verification.Start(clock.UtcNow);
             if (change is not null) repository.Add(change);
+
             var session = verification.ProviderSessionId is null
                 ? await provider.CreateSessionAsync(verification.ExternalUserId, token)
                 : await provider.GetSessionAsync(verification.ProviderSessionId, token);
+
             await ApplyAsync(verification, session, configuration, token);
+
             if (session.VerificationUrl is null)
-                throw new ApplicationFailureException(FailureKind.Conflict, "kyc.session_unavailable", "Verification session cannot be opened. Refresh its status.");
+                throw new ApplicationFailureException(
+                    FailureKind.Conflict,
+                    "kyc.session_unavailable",
+                    "Verification session cannot be opened. Refresh its status.");
+
             return new KycSessionResponse(session.SessionId, session.VerificationUrl, configuration.Sandbox);
         }, ct);
     }
@@ -116,5 +144,29 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
         return new(configuration.Name, manual.HasValue ? (manual.Value ? "Verified" : "Rejected") : verification?.Status.ToString() ?? "NotStarted",
             manual ?? verification?.CanAccess(configuration.Name, configuration.ConfigurationId, configuration.Sandbox) ?? false,
             configuration.Sandbox, manual == false ? "kyc.manual_rejection" : verification?.FailureCode, verification?.UpdatedAt);
+    }
+
+    public Task<KycPersonalDetailsResponse> SavePersonalDetailsAsync(SavePersonalDetailsRequest request, CancellationToken ct)
+    {
+        RequireEmail();
+        var tax = Rnokpp.Parse(request.TaxNumber).Value; // валідація + нормалізація
+        var now = clock.UtcNow;
+        return unitOfWork.ExecuteAsync(user.Profile.Id, async token =>
+        {
+            var existing = await repository.GetPersonalDetailsAsync(user.Profile.Id, token);
+            if (existing is null)
+            {
+                existing = new KycPersonalDetails(user.Profile.Id, request.FullName, tax, request.DocumentType,
+                    request.DocumentNumber, request.DateOfIssue, request.IssuingAuthority, now);
+                repository.Add(existing);
+            }
+            else
+            {
+                existing.Update(request.FullName, tax, request.DocumentType, request.DocumentNumber,
+                    request.DateOfIssue, request.IssuingAuthority, now);
+            }
+            return new KycPersonalDetailsResponse(existing.FullName, existing.TaxNumber, existing.DocumentType,
+                existing.DocumentNumber, existing.DateOfIssue, existing.IssuingAuthority, existing.UpdatedAt);
+        }, ct);
     }
 }

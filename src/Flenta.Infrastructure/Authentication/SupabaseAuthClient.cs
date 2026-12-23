@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -102,8 +103,27 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
             }
             var contact = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("contact_phone", out var field)
                 && field.ValueKind == JsonValueKind.String ? PhoneNumber.Normalize(field.GetString()) : null;
+
+            string? fullName = null;
+            DateOnly? dateOfBirth = null;
+            string? taxNumber = null;
+            if (data.ValueKind == JsonValueKind.Object)
+            {
+                if (data.TryGetProperty("full_name", out var fn) && fn.ValueKind == JsonValueKind.String
+                    && fn.GetString()?.Trim() is { Length: > 0 and <= 100 } nameText && !nameText.Any(char.IsControl))
+                    fullName = nameText;
+                if (data.TryGetProperty("date_of_birth", out var dob) && dob.ValueKind == JsonValueKind.String
+                    && DateOnly.TryParseExact(dob.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var parsedDob))
+                    dateOfBirth = parsedDob;
+                if (data.TryGetProperty("tax_number", out var tn) && tn.ValueKind == JsonValueKind.String
+                    && tn.GetString()?.Trim() is { Length: 10 } taxText && taxText.All(char.IsAsciiDigit))
+                    taxNumber = taxText;
+            }
+
             return new UserProfile(id, string.IsNullOrEmpty(email) ? null : EmailAddress.Create(email), displayName, confirmed,
-                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact);
+                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact,
+                fullName, dateOfBirth, taxNumber);
         }
         catch (DomainValidationException)
         {

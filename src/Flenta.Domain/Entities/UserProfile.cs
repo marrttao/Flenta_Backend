@@ -6,7 +6,7 @@ namespace Flenta.Domain.Entities;
 public sealed class UserProfile : Entity
 {
     public UserProfile(Guid id, EmailAddress? email, string displayName, bool emailConfirmed, bool isAdmin = false, bool mfaEnabled = false, bool mfaVerified = false,
-        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null) : base(id)
+        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null, string? fullName = null, DateOnly? dateOfBirth = null, string? taxNumber = null) : base(id)
     {
         Email = email;
         EmailConfirmed = email != null && emailConfirmed;
@@ -15,6 +15,9 @@ public sealed class UserProfile : Entity
         ContactPhone = contactPhone;
         IsAdmin = isAdmin; MfaEnabled = mfaEnabled; MfaVerified = mfaVerified;
         Rename(displayName);
+        FullName = fullName;
+        DateOfBirth = dateOfBirth;
+        TaxNumber = taxNumber;
     }
 
     public string? Phone { get; }
@@ -27,6 +30,10 @@ public sealed class UserProfile : Entity
     public bool MfaEnabled { get; }
     public bool MfaVerified { get; }
     public string DisplayName { get; private set; } = string.Empty;
+
+    public string? FullName { get; }
+    public DateOnly? DateOfBirth { get; }
+    public string? TaxNumber { get; }
 
     public void Rename(string? displayName)
     {

@@ -1,4 +1,3 @@
-
 using Flenta.Api.Configuration;
 using Flenta.Application.Abstractions.Telegram;
 using Flenta.Application.Features.Telegram;
@@ -15,10 +14,15 @@ public sealed class TelegramController(
     TelegramUpdateHandler updateHandler,
     ITelegramWebhookAuthenticator webhookAuthenticator) : ControllerBase
 {
+    [AllowAnonymous]
     [HttpGet("status")]
-    public Task<TelegramLinkStatusResponse> GetStatus(
-        CancellationToken ct) =>
-        telegram.GetStatusAsync(ct);
+    public async Task<TelegramLinkStatusResponse> GetStatus(CancellationToken ct)
+    {
+        if (User.Identity is not { IsAuthenticated: true })
+            return new TelegramLinkStatusResponse(false, null, null);
+
+        return await telegram.GetStatusAsync(ct);
+    }
 
     [HttpPost("link")]
     public Task<TelegramLinkResponse> CreateLink(CancellationToken ct) =>
@@ -44,7 +48,6 @@ public sealed class TelegramController(
             return Unauthorized();
 
         await updateHandler.HandleAsync(update, ct);
-
         return Ok();
     }
 }

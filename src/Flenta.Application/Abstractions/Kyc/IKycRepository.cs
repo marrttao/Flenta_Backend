@@ -9,6 +9,8 @@ public interface IKycRepository
     Task<bool> HasReceiptAsync(string digest, CancellationToken cancellationToken);
     Task<bool?> ManualDecisionAsync(KycVerification verification, CancellationToken cancellationToken) => Task.FromResult<bool?>(null);
     Task<KycIdentitySnapshot?> LatestIdentityAsync(Guid verificationId, CancellationToken cancellationToken) => Task.FromResult<KycIdentitySnapshot?>(null);
+    Task<KycPersonalDetails?> GetPersonalDetailsAsync(Guid ownerId, CancellationToken cancellationToken);
+    void Add(KycPersonalDetails details);
     void Add(KycIdentitySnapshot snapshot);
     void Add(KycVerification verification);
     void Add(KycReviewEvent reviewEvent);

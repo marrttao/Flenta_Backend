@@ -1,4 +1,4 @@
-
+using Flenta.Application.Features.Auth;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -129,5 +129,43 @@ public sealed class TelegramPasswordRecoveryService(
             CryptographicOperations.ZeroMemory(key);
             CryptographicOperations.ZeroMemory(payload);
         }
+    }
+
+    public async Task<bool> CheckCodeAsync(
+        string phoneNumber,
+        string code,
+        CancellationToken cancellationToken)
+    {
+        if (code.Length != 6 || !code.All(char.IsAsciiDigit))
+            return false;
+
+        var target = await repository.FindRecoveryTargetByPhoneAsync(
+            phoneNumber.Trim(),
+            cancellationToken);
+
+        if (target is null)
+            return false;
+
+        var codeHash = CreateCodeHash(target.UserId, code);
+
+        return await repository.VerifyRecoveryAsync(
+            target.UserId,
+            codeHash,
+            clock.UtcNow,
+            cancellationToken);
+    }
+
+    public async Task<AuthSession?> VerifyAndCreateSessionAsync(
+        string phoneNumber,
+        string code,
+        CancellationToken cancellationToken)
+    {
+        var userId = await VerifyCodeAsync(phoneNumber, code, cancellationToken);
+        if (userId is null)
+            return null;
+
+        return await passwordReset.CreateSessionAsync(
+            userId.Value,
+            cancellationToken);
     }
 }

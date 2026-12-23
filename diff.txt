@@ -1,0 +1,2061 @@
+diff --git a/.gitignore b/.gitignore
+index 161deed..a138055 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -12,4 +12,4 @@
+ .env.*
+ !.env.example
+ **/appsettings.*.local.json
+-*.log
++*.log
+\ No newline at end of file
+diff --git a/src/Flenta.Api/Controllers/AuthController.cs b/src/Flenta.Api/Controllers/AuthController.cs
+index bf027bf..efe8d6d 100644
+--- a/src/Flenta.Api/Controllers/AuthController.cs
++++ b/src/Flenta.Api/Controllers/AuthController.cs
+@@ -96,6 +96,27 @@ public sealed class AuthController(
+             message = "If the phone number is linked, a recovery code will be sent."
+         });
+     }
++    
++    [AllowAnonymous, HttpPost("telegram-recovery/verify")]
++    public async Task<AuthSession> VerifyTelegramRecovery(
++        TelegramRecoveryVerifyRequest request,
++        CancellationToken cancellationToken)
++    {
++        var session = await telegramRecovery.VerifyAndCreateSessionAsync(
++            request.PhoneNumber,
++            request.Code,
++            cancellationToken);
++
++        if (session is null)
++        {
++            throw new ApplicationFailureException(
++                FailureKind.InvalidRequest,
++                "auth.invalid_code",
++                "The recovery code is invalid or expired.");
++        }
++
++        return session;
++    }
+ 
+     [AllowAnonymous, HttpPost("telegram-recovery/reset")]
+     public async Task<IActionResult> ResetTelegramPassword(
+@@ -118,7 +139,7 @@ public sealed class AuthController(
+ 
+         return NoContent();
+     }
+-
++    
+     [Authorize(Policy = KycPolicies.Onboarding)]
+     [HttpPut("password")]
+     public async Task<IActionResult> ChangePassword(
+@@ -150,6 +171,12 @@ public sealed class AuthController(
+ 
+         return NoContent();
+     }
++
++    [AllowAnonymous, HttpPost("register-pending")]
++    public Task<AuthSession> RegisterPending(RegisterPendingRequest request, CancellationToken cancellationToken) =>
++        authentication.RegisterPendingAsync(
++            request.Email, request.Password, request.DisplayName, request.FullName,
++            request.DateOfBirth, request.Phone, request.TaxNumber, cancellationToken);
+ }
+ 
+ public sealed record RegisterRequest(
+@@ -183,7 +210,20 @@ public sealed record PasswordRequest(
+ public sealed record TelegramRecoveryRequest(
+     [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber);
+ 
++public sealed record TelegramRecoveryVerifyRequest(
++    [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber,
++    [Required, StringLength(6, MinimumLength = 6)] string Code);
++
+ public sealed record TelegramPasswordResetRequest(
+     [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber,
+     [Required, StringLength(6, MinimumLength = 6)] string Code,
+     [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
++
++public sealed record RegisterPendingRequest(
++    [Required, StringLength(254)] string Email,
++    [Required, StringLength(128, MinimumLength = 12)] string Password,
++    [Required, StringLength(100)] string DisplayName,
++    [Required, StringLength(100, MinimumLength = 2)] string FullName,
++    [Required] DateOnly DateOfBirth,
++    [StringLength(32)] string? Phone = null,
++    [Required, StringLength(10, MinimumLength = 10)] string TaxNumber = null!);
+\ No newline at end of file
+diff --git a/src/Flenta.Api/Controllers/KycController.cs b/src/Flenta.Api/Controllers/KycController.cs
+index d1cd1c9..7672640 100644
+--- a/src/Flenta.Api/Controllers/KycController.cs
++++ b/src/Flenta.Api/Controllers/KycController.cs
+@@ -39,4 +39,7 @@ public sealed class KycController(KycService kyc, IKycWebhookAuthenticator authe
+         if (notification is not null) await kyc.ReceiveWebhookAsync(notification, ct);
+         return Ok();
+     }
++    [HttpPost("personal-details")]
++    public Task<KycPersonalDetailsResponse> SavePersonalDetails(SavePersonalDetailsRequest request, CancellationToken ct) =>
++        kyc.SavePersonalDetailsAsync(request, ct);
+ }
+diff --git a/src/Flenta.Api/Controllers/TelegramController.cs b/src/Flenta.Api/Controllers/TelegramController.cs
+index dc2c373..d9fa09f 100644
+--- a/src/Flenta.Api/Controllers/TelegramController.cs
++++ b/src/Flenta.Api/Controllers/TelegramController.cs
+@@ -1,4 +1,3 @@
+-
+ using Flenta.Api.Configuration;
+ using Flenta.Application.Abstractions.Telegram;
+ using Flenta.Application.Features.Telegram;
+@@ -15,10 +14,15 @@ public sealed class TelegramController(
+     TelegramUpdateHandler updateHandler,
+     ITelegramWebhookAuthenticator webhookAuthenticator) : ControllerBase
+ {
++    [AllowAnonymous]
+     [HttpGet("status")]
+-    public Task<TelegramLinkStatusResponse> GetStatus(
+-        CancellationToken ct) =>
+-        telegram.GetStatusAsync(ct);
++    public async Task<TelegramLinkStatusResponse> GetStatus(CancellationToken ct)
++    {
++        if (User.Identity is not { IsAuthenticated: true })
++            return new TelegramLinkStatusResponse(false, null, null);
++
++        return await telegram.GetStatusAsync(ct);
++    }
+ 
+     [HttpPost("link")]
+     public Task<TelegramLinkResponse> CreateLink(CancellationToken ct) =>
+@@ -44,7 +48,6 @@ public sealed class TelegramController(
+             return Unauthorized();
+ 
+         await updateHandler.HandleAsync(update, ct);
+-
+         return Ok();
+     }
+-}
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Api/Flenta.Api.csproj b/src/Flenta.Api/Flenta.Api.csproj
+index f9553b3..434c0c6 100644
+--- a/src/Flenta.Api/Flenta.Api.csproj
++++ b/src/Flenta.Api/Flenta.Api.csproj
+@@ -8,6 +8,7 @@
+     <UserSecretsId>939879c6-0a47-4d70-b1ee-b44f23906035</UserSecretsId>
+   </PropertyGroup>
+   <ItemGroup>
++    <PackageReference Include="DotNetEnv" Version="3.2.0" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+diff --git a/src/Flenta.Api/Program.cs b/src/Flenta.Api/Program.cs
+index 588e5da..589956c 100644
+--- a/src/Flenta.Api/Program.cs
++++ b/src/Flenta.Api/Program.cs
+@@ -1,22 +1,64 @@
++using DotNetEnv;
+ using Flenta.Api.Configuration;
+ using Flenta.Application;
+ using Flenta.Infrastructure;
+ using Flenta.Infrastructure.Kyc;
++using Microsoft.AspNetCore.Cors.Infrastructure;
++
++// ── 1. Load .env.local BEFORE CreateBuilder ────────────────────────────────────
++var envLocalPath = FindEnvLocalFile();
++var envLocalLoaded = false;
++
++if (envLocalPath is not null)
++{
++    Env.Load(envLocalPath);
++    envLocalLoaded = true;
++}
++else if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development")
++{
++    Console.ForegroundColor = ConsoleColor.Yellow;
++    Console.WriteLine("[WARN] .env.local not found in CWD, solution root, or BaseDirectory.");
++    Console.WriteLine("[WARN] Falling back to environment variables / user-secrets.");
++    Console.ResetColor();
++}
+ 
+ var builder = WebApplication.CreateBuilder(args);
+-builder.Configuration.AddInMemoryCollection(Flenta.Infrastructure.Configuration.LocalEnvironment.Read(builder.Environment.ContentRootPath));
+ 
+ builder.Services
+     .AddApplication()
+     .AddInfrastructure()
+     .AddApi(builder.Configuration);
+ 
++// ── 2. Development fallback if CORS origins are missing ────────────────────────
++var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
++
++if (corsOrigins.Length == 0 && builder.Environment.IsDevelopment())
++{
++    Console.ForegroundColor = ConsoleColor.Yellow;
++    Console.WriteLine("[WARN] No CORS origins configured. Development mode: allowing all origins.");
++    Console.ResetColor();
++
++    builder.Services.PostConfigure<CorsOptions>(options =>
++    {
++        options.AddPolicy("__DevPermissiveCors", policy =>
++        {
++            policy.SetIsOriginAllowed(_ => true)
++                  .AllowAnyHeader()
++                  .AllowAnyMethod();
++        });
++        options.DefaultPolicyName = "__DevPermissiveCors";
++    });
++}
++
+ builder.Services.AddOptions<DiditOptions>()
+     .Validate(options => !options.Enabled || !options.Sandbox || !builder.Environment.IsProduction(),
+         "Didit sandbox cannot be enabled in Production.");
+ 
++LogConfigurationState(builder.Configuration, builder.Environment, envLocalPath ?? "(not found)", envLocalLoaded);
++
+ var app = builder.Build();
+ 
++// ── 3. Pipeline ────────────────────────────────────────────────────────────────
+ app.UseExceptionHandler();
+ app.UseStatusCodePages();
+ app.Use(async (context, next) =>
+@@ -24,28 +66,13 @@ app.Use(async (context, next) =>
+     if (context.Request.Path.StartsWithSegments("/api/auth") || context.Request.Path.StartsWithSegments("/api/profile")
+         || context.Request.Path.StartsWithSegments("/api/accounts") || context.Request.Path.StartsWithSegments("/api/cards")
+         || context.Request.Path.StartsWithSegments("/api/transactions") || context.Request.Path.StartsWithSegments("/api/goals")
+-        || context.Request.Path.StartsWithSegments("/api/finance") || context.Request.Path.StartsWithSegments("/api/kyc")
+-        || context.Request.Path.StartsWithSegments("/api/admin") || context.Request.Path.StartsWithSegments("/api/settings")
+-        || context.Request.Path.StartsWithSegments("/api/recipients") || context.Request.Path.StartsWithSegments("/api/support")
+-        || context.Request.Path.StartsWithSegments("/api/notifications") || context.Request.Path.StartsWithSegments("/api/payments") || context.Request.Path.StartsWithSegments("/api/statements"))
++        || context.Request.Path.StartsWithSegments("/api/finance") || context.Request.Path.StartsWithSegments("/api/kyc"))
+         context.Response.Headers.CacheControl = "no-store";
+     await next(context);
+ });
+ app.UseCors();
+ app.UseRateLimiter();
+ app.UseAuthentication();
+-app.Use(async (context, next) =>
+-{
+-    if (context.Items[typeof(Flenta.Domain.Entities.UserProfile)] is Flenta.Domain.Entities.UserProfile { MfaEnabled: true, MfaVerified: false }
+-        && !context.Request.Path.StartsWithSegments("/api/auth/mfa") && !context.Request.Path.StartsWithSegments("/api/auth/logout")
+-        && !(context.Request.Method == "GET" && context.Request.Path == "/api/profile"))
+-    {
+-        await Results.Problem(statusCode: 403, title: "Confirm your authenticator code to continue.",
+-            extensions: new Dictionary<string, object?> { ["code"] = "auth.mfa_required" }).ExecuteAsync(context);
+-        return;
+-    }
+-    await next(context);
+-});
+ app.UseAuthorization();
+ 
+ if (app.Environment.IsDevelopment())
+@@ -59,5 +86,70 @@ app.MapFallback("{**path}", () => Results.NotFound()).AllowAnonymous();
+ 
+ app.Run();
+ 
+-// Exposes the composition root to the integration-test host.
+-public partial class Program;
++// ── Helpers ────────────────────────────────────────────────────────────────────
++static string? FindEnvLocalFile()
++{
++    var candidate = Path.Combine(Directory.GetCurrentDirectory(), ".env.local");
++    if (File.Exists(candidate)) return candidate;
++
++    var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
++    while (dir is not null)
++    {
++        candidate = Path.Combine(dir.FullName, ".env.local");
++        if (File.Exists(candidate)) return candidate;
++        if (dir.GetFiles("*.sln").Length > 0) break;
++        dir = dir.Parent;
++    }
++
++    candidate = Path.Combine(AppContext.BaseDirectory, ".env.local");
++    return File.Exists(candidate) ? candidate : null;
++}
++
++static void LogConfigurationState(IConfiguration config, IWebHostEnvironment env, string envPath, bool envLoaded)
++{
++    static string Mask(string? value) =>
++        string.IsNullOrEmpty(value) ? "(empty)"
++        : value.Length <= 8 ? "***"
++        : value[..4] + "…" + value[^4..];
++
++    var supabaseUrl = config["Supabase:Url"];
++    var supabaseKey = config["Supabase:PublishableKey"];
++    var supabaseEnabled = config["Supabase:Enabled"];
++    var bankingConn = config["Banking:ConnectionString"];
++    var diditWorkflow = config["Didit:WorkflowId"];
++    var corsOrigins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
++
++    Console.ForegroundColor = ConsoleColor.Cyan;
++    Console.WriteLine("─────────────────────────────────────────────────────");
++    Console.WriteLine($"Environment      : {env.EnvironmentName}");
++    Console.WriteLine($".env.local       : {(envLoaded ? envPath : "NOT loaded")}");
++    Console.WriteLine($"Supabase:Enabled : {supabaseEnabled ?? "(not set)"}");
++    Console.WriteLine($"Supabase:Url     : {supabaseUrl ?? "(not set)"}");
++    Console.WriteLine($"Supabase:Key     : {Mask(supabaseKey)}");
++    Console.WriteLine($"Didit:WorkflowId : {diditWorkflow ?? "(not set)"}");
++    Console.WriteLine($"Banking:Conn     : {(string.IsNullOrEmpty(bankingConn) ? "(not set)" : "set")}");
++    Console.WriteLine($"CORS origins     : {(corsOrigins.Length == 0 ? "(none)" : string.Join(", ", corsOrigins))}");
++    Console.WriteLine("─────────────────────────────────────────────────────");
++    Console.ResetColor();
++
++    if (envLoaded && string.IsNullOrEmpty(supabaseUrl) && supabaseEnabled == "true")
++    {
++        Console.ForegroundColor = ConsoleColor.Red;
++        Console.WriteLine("[ERROR] .env.local was loaded, but Supabase:Url is empty.");
++        Console.WriteLine("[ERROR] Check that keys use '__' (double underscore):");
++        Console.WriteLine("        Supabase__Url=https://xxx.supabase.co");
++        Console.WriteLine("[ERROR] NOT 'Supabase:Url' — env vars don't support ':'.");
++        Console.ResetColor();
++    }
++
++    if (envLoaded && corsOrigins.Length == 0)
++    {
++        Console.ForegroundColor = ConsoleColor.Yellow;
++        Console.WriteLine("[WARN] .env.local loaded, but no Cors__AllowedOrigins__N entries were found.");
++        Console.WriteLine("[WARN] In Development the permissive fallback is applied; in Production all");
++        Console.WriteLine("[WARN] cross-origin requests will be blocked by the browser.");
++        Console.ResetColor();
++    }
++}
++
++public partial class Program;
+\ No newline at end of file
+diff --git a/src/Flenta.Api/packages.lock.json b/src/Flenta.Api/packages.lock.json
+index d683bc1..8491d18 100644
+--- a/src/Flenta.Api/packages.lock.json
++++ b/src/Flenta.Api/packages.lock.json
+@@ -2,6 +2,15 @@
+   "version": 1,
+   "dependencies": {
+     "net10.0": {
++      "DotNetEnv": {
++        "type": "Direct",
++        "requested": "[3.2.0, )",
++        "resolved": "3.2.0",
++        "contentHash": "2q+PD+aJcRW9QuRcIv4F8WbvEDxI6cwxzZJec2i45cBY4cAKCAoW4ZPkApJ7H82wr6Yfmxx/0kb1nLnRmZrGZA==",
++        "dependencies": {
++          "Superpower": "3.0.0"
++        }
++      },
+       "Microsoft.AspNetCore.OpenApi": {
+         "type": "Direct",
+         "requested": "[10.0.13, )",
+@@ -168,6 +177,11 @@
+           "Npgsql": "10.0.3"
+         }
+       },
++      "Superpower": {
++        "type": "Transitive",
++        "resolved": "3.0.0",
++        "contentHash": "bjKbAYWePooCAvPxQq+3KnmcLfRggMyRoXmtBMlmCG71bdwBHrO6rmRJ2DRIodg5aztNcxeZXBUVWT+H+MZUhw=="
++      },
+       "System.CodeDom": {
+         "type": "Transitive",
+         "resolved": "6.0.0",
+diff --git a/src/Flenta.Application/Abstractions/IIdentityProvider.cs b/src/Flenta.Application/Abstractions/IIdentityProvider.cs
+index b2fc1bd..7ba1ed8 100644
+--- a/src/Flenta.Application/Abstractions/IIdentityProvider.cs
++++ b/src/Flenta.Application/Abstractions/IIdentityProvider.cs
+@@ -12,4 +12,5 @@ public interface IIdentityProvider
+     Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken);
+     Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken);
+     Task LogoutAsync(string accessToken, CancellationToken cancellationToken);
++    Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName, string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken);
+ }
+diff --git a/src/Flenta.Application/Abstractions/ISupabasePasswordReset.cs b/src/Flenta.Application/Abstractions/ISupabasePasswordReset.cs
+index 7e7840f..ed99b3f 100644
+--- a/src/Flenta.Application/Abstractions/ISupabasePasswordReset.cs
++++ b/src/Flenta.Application/Abstractions/ISupabasePasswordReset.cs
+@@ -1,3 +1,4 @@
++using Flenta.Application.Features.Auth;
+ 
+ namespace Flenta.Application.Abstractions;
+ 
+@@ -7,4 +8,10 @@ public interface ISupabasePasswordReset
+         Guid userId,
+         string newPassword,
+         CancellationToken cancellationToken);
+-}
++
++    Task<AuthSession> CreateSessionAsync(
++        Guid userId,
++        CancellationToken cancellationToken);
++
++    Task<string?> GetEmailAsync(Guid userId, CancellationToken ct);
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Application/Abstractions/Kyc/IKycRepository.cs b/src/Flenta.Application/Abstractions/Kyc/IKycRepository.cs
+index 7ec2964..082cbc5 100644
+--- a/src/Flenta.Application/Abstractions/Kyc/IKycRepository.cs
++++ b/src/Flenta.Application/Abstractions/Kyc/IKycRepository.cs
+@@ -9,6 +9,8 @@ public interface IKycRepository
+     Task<bool> HasReceiptAsync(string digest, CancellationToken cancellationToken);
+     Task<bool?> ManualDecisionAsync(KycVerification verification, CancellationToken cancellationToken) => Task.FromResult<bool?>(null);
+     Task<KycIdentitySnapshot?> LatestIdentityAsync(Guid verificationId, CancellationToken cancellationToken) => Task.FromResult<KycIdentitySnapshot?>(null);
++    Task<KycPersonalDetails?> GetPersonalDetailsAsync(Guid ownerId, CancellationToken cancellationToken);
++    void Add(KycPersonalDetails details);
+     void Add(KycIdentitySnapshot snapshot);
+     void Add(KycVerification verification);
+     void Add(KycReviewEvent reviewEvent);
+diff --git a/src/Flenta.Application/Abstractions/Telegram/ITelegramLinkRepository.cs b/src/Flenta.Application/Abstractions/Telegram/ITelegramLinkRepository.cs
+index 6af65d5..ac74efe 100644
+--- a/src/Flenta.Application/Abstractions/Telegram/ITelegramLinkRepository.cs
++++ b/src/Flenta.Application/Abstractions/Telegram/ITelegramLinkRepository.cs
+@@ -79,4 +79,10 @@ public interface ITelegramLinkRepository
+         long updateId,
+         DateTimeOffset processedAt,
+         CancellationToken cancellationToken);
++
++    Task DeleteLinkTokensAsync(Guid userId, CancellationToken ct);
++   
++    Task<Guid?> FindUserIdByPhoneAsync(
++        string phoneNumber,
++        CancellationToken cancellationToken);
+ }
+diff --git a/src/Flenta.Application/Abstractions/Telegram/ITelegramPasswordRecoveryRepository.cs b/src/Flenta.Application/Abstractions/Telegram/ITelegramPasswordRecoveryRepository.cs
+index 82c5003..faabe00 100644
+--- a/src/Flenta.Application/Abstractions/Telegram/ITelegramPasswordRecoveryRepository.cs
++++ b/src/Flenta.Application/Abstractions/Telegram/ITelegramPasswordRecoveryRepository.cs
+@@ -31,4 +31,8 @@ public interface ITelegramPasswordRecoveryRepository
+         string codeHash,
+         DateTimeOffset now,
+         CancellationToken cancellationToken);
++
++    Task<bool> VerifyRecoveryAsync(
++        Guid userId, string codeHash,
++        DateTimeOffset now, CancellationToken cancellationToken);
+ }
+diff --git a/src/Flenta.Application/Features/Auth/ApplicationFailureException.cs b/src/Flenta.Application/Features/Auth/ApplicationFailureException.cs
+index c793f62..3479049 100644
+--- a/src/Flenta.Application/Features/Auth/ApplicationFailureException.cs
++++ b/src/Flenta.Application/Features/Auth/ApplicationFailureException.cs
+@@ -1,6 +1,8 @@
+ namespace Flenta.Application.Features.Auth;
+ 
+-public enum FailureKind { Unauthorized, Forbidden, Conflict, RateLimited, Unavailable, InvalidRequest, NotFound }
++public enum FailureKind { Unauthorized, Forbidden, Conflict, RateLimited, Unavailable, InvalidRequest, NotFound,
++    Validation
++}
+ 
+ public sealed class ApplicationFailureException(FailureKind kind, string code, string message) : Exception(message)
+ {
+diff --git a/src/Flenta.Application/Features/Auth/AuthenticationService.cs b/src/Flenta.Application/Features/Auth/AuthenticationService.cs
+index 06261ca..a0d80ef 100644
+--- a/src/Flenta.Application/Features/Auth/AuthenticationService.cs
++++ b/src/Flenta.Application/Features/Auth/AuthenticationService.cs
+@@ -78,6 +78,29 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
+ 
+     public Task LogoutAsync(string accessToken, CancellationToken cancellationToken) => identityProvider.LogoutAsync(accessToken, cancellationToken);
+ 
++    public async Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName,
++        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken)
++    {
++        var address = EmailAddress.Create(email);
++        ValidatePassword(password);
++        var name = UserProfile.NormalizeDisplayName(displayName);
++        ValidateFullName(fullName);
++        var tax = Rnokpp.Parse(taxNumber).Value;
++        var phone = string.IsNullOrWhiteSpace(contactPhone) ? null : PhoneNumber.Require(contactPhone);
++        var session = await identityProvider.RegisterPendingAsync(address.Value, password, name,
++            fullName.Trim(), dateOfBirth, phone, tax, cancellationToken);
++        return await RequireActiveAsync(session, cancellationToken);
++    }
++
++    private static void ValidateFullName(string? value)
++    {
++        var trimmed = value?.Trim();
++        if (string.IsNullOrEmpty(trimmed) || trimmed.Length is < 2 or > 100
++            || trimmed.Any(char.IsControl)
++            || !Regex.IsMatch(trimmed, @"\A\p{L}+(?:[ '-]\p{L}+)*\z", RegexOptions.CultureInvariant))
++            throw new DomainValidationException("profile.invalid_full_name", "Full name must contain 2–100 letters.");
++    }
++
+     internal static void ValidatePassword(string? password)
+     {
+         if (password is null || password.Length is < 12 or > 128)
+diff --git a/src/Flenta.Application/Features/Auth/PhoneAuthentication.cs b/src/Flenta.Application/Features/Auth/PhoneAuthentication.cs
+index 592fc85..dd7bf6a 100644
+--- a/src/Flenta.Application/Features/Auth/PhoneAuthentication.cs
++++ b/src/Flenta.Application/Features/Auth/PhoneAuthentication.cs
+@@ -1,39 +1,84 @@
+ using Flenta.Application.Abstractions;
++using Flenta.Application.Abstractions.Telegram;
+ using Flenta.Domain.Entities;
+ 
+ namespace Flenta.Application.Features.Auth;
+ 
+-public sealed class PhoneAuthentication(IPhoneProvider provider, IIdentityProvider identity,
+-    AuthenticationService authentication, IUserProfileRepository profiles, ICurrentUser current)
++public sealed class PhoneAuthentication(
++    IPhoneProvider provider,
++    IIdentityProvider identity,
++    AuthenticationService authentication,
++    IUserProfileRepository profiles,
++    ICurrentUser current,
++    ITelegramLinkRepository telegramLinks,
++    ISupabasePasswordReset passwordReset)
+ {
+     public Task RegisterAsync(string phone, string password, string displayName, CancellationToken ct)
+     {
+         AuthenticationService.ValidatePassword(password);
+-        return provider.RegisterAsync(PhoneNumber.Require(phone), password, UserProfile.NormalizeDisplayName(displayName), ct);
++        return provider.RegisterAsync(
++            PhoneNumber.Require(phone),
++            password,
++            UserProfile.NormalizeDisplayName(displayName),
++            ct);
+     }
+ 
+-    public Task RecoverAsync(string phone, CancellationToken ct) => provider.RecoverAsync(PhoneNumber.Require(phone), ct);
++    public Task RecoverAsync(string phone, CancellationToken ct) =>
++        provider.RecoverAsync(PhoneNumber.Require(phone), ct);
+ 
+-    public async Task<AuthSession> AuthenticateAsync(string input, string? password, string? code, CancellationToken ct)
++    public async Task<AuthSession> AuthenticateAsync(
++        string input, string? password, string? code, CancellationToken ct)
+     {
+         var phone = PhoneNumber.Require(input);
+-        var result = code != null ? await provider.VerifyAsync(phone, code, ct) : await identity.LoginAsync(phone, password!, ct);
+-        if (!result.User.PhoneConfirmed || result.User.Phone != phone) throw Unconfirmed();
+-        return await authentication.RequireActiveAsync(result, ct);
++
++        if (code != null)
++        {
++            var result = await provider.VerifyAsync(phone, code, ct);
++            if (!result.User.PhoneConfirmed || result.User.Phone != phone)
++                throw Unconfirmed();
++            return await authentication.RequireActiveAsync(result, ct);
++        }
++
++        try
++        {
++            var result = await identity.LoginAsync(phone, password!, ct);
++            if (!result.User.PhoneConfirmed || result.User.Phone != phone)
++                throw Unconfirmed();
++            return await authentication.RequireActiveAsync(result, ct);
++        }
++        catch (ApplicationFailureException ex) when (
++            ex.Code is "auth.request_rejected" or "auth.invalid_credentials")
++        {
++            var userId = await telegramLinks.FindUserIdByPhoneAsync(phone, ct);
++            if (userId is null)
++                throw InvalidCredentials();
++
++            var email = await passwordReset.GetEmailAsync(userId.Value, ct);
++            if (string.IsNullOrWhiteSpace(email))
++                throw InvalidCredentials();
++
++            return await authentication.LoginAsync(email, password!, ct);
++        }
+     }
+ 
+     public Task ChangeAsync(string phone, CancellationToken ct) =>
+         provider.ChangeAsync(current.AccessToken, PhoneNumber.Require(phone), ct);
+ 
+-    public async Task<ProfileResponse> ConfirmChangeAsync(string input, string code, CancellationToken ct)
++    public async Task<ProfileResponse> ConfirmChangeAsync(
++        string input, string code, CancellationToken ct)
+     {
+         var phone = PhoneNumber.Require(input);
+         await provider.VerifyChangeAsync(current.AccessToken, phone, code, ct);
+         var updated = await profiles.GetCurrentAsync(current.AccessToken, ct);
+-        if (updated.Id != current.Profile.Id || !updated.PhoneConfirmed || updated.Phone != phone) throw Unconfirmed();
++        if (updated.Id != current.Profile.Id || !updated.PhoneConfirmed || updated.Phone != phone)
++            throw Unconfirmed();
+         return Profile.ProfileService.ToResponse(updated);
+     }
+ 
+     private static ApplicationFailureException Unconfirmed() =>
+         new(FailureKind.Forbidden, "auth.phone_not_confirmed", "Phone confirmation required.");
+-}
++
++    private static ApplicationFailureException InvalidCredentials() =>
++        new(FailureKind.Unauthorized, "auth.invalid_credentials",
++            "Credentials are invalid. Sign in again.");
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Application/Features/Kyc/KycService.cs b/src/Flenta.Application/Features/Kyc/KycService.cs
+index da08847..e29b7bf 100644
+--- a/src/Flenta.Application/Features/Kyc/KycService.cs
++++ b/src/Flenta.Application/Features/Kyc/KycService.cs
+@@ -1,3 +1,5 @@
++using Flenta.Domain.Exceptions;
++using Flenta.Domain.ValueObjects;
+ using Flenta.Application.Abstractions;
+ using Flenta.Application.Abstractions.Kyc;
+ using Flenta.Application.Features.Auth;
+@@ -7,6 +9,8 @@ namespace Flenta.Application.Features.Kyc;
+ 
+ public sealed record KycStatusResponse(string Provider, string Status, bool CanAccess, bool Sandbox, string? FailureCode, DateTimeOffset? UpdatedAt);
+ public sealed record KycSessionResponse(string SessionId, string Url, bool Sandbox);
++public sealed record SavePersonalDetailsRequest(string FullName, string TaxNumber, string DocumentType, string DocumentNumber, DateOnly DateOfIssue, string IssuingAuthority);
++public sealed record KycPersonalDetailsResponse(string FullName, string TaxNumber, string DocumentType, string DocumentNumber, DateOnly DateOfIssue, string IssuingAuthority, DateTimeOffset UpdatedAt);
+ 
+ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfWork, IKycProvider provider, ICurrentUser user, IClock clock, IIdentityVault vault)
+ {
+@@ -23,26 +27,50 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
+     {
+         RequireEmail();
+         var configuration = provider.Configuration;
++
+         return unitOfWork.ExecuteAsync(user.Profile.Id, async token =>
+         {
+             var previous = await repository.GetAsync(user.Profile.Id, configuration.Name, true, token);
+             if (previous is not null) RequireConfiguration(previous, configuration);
+-            var verification = previous;
+-            if (verification is null || verification.Status == KycStatus.Expired
+-                || verification.Status == KycStatus.NeedsResubmission && verification.FailureCode == "kyc.requirements_not_met")
++
++            KycVerification verification;
++
++            if (previous is null
++                || previous.Status == KycStatus.Expired
++                || previous.Status == KycStatus.Rejected
++                || (previous.Status == KycStatus.NeedsResubmission
++                    && previous.FailureCode == "kyc.requirements_not_met"))
+             {
+-                verification = new KycVerification(user.Profile.Id, configuration.ConfigurationId, configuration.Sandbox, clock.UtcNow,
+-                    configuration.Name, (previous?.AttemptNumber ?? 0) + 1);
++                verification = new KycVerification(
++                    user.Profile.Id,
++                    configuration.ConfigurationId,
++                    configuration.Sandbox,
++                    clock.UtcNow,
++                    configuration.Name,
++                    (previous?.AttemptNumber ?? 0) + 1);
++
+                 repository.Add(verification);
+             }
++            else
++            {
++                verification = previous;
++            }
++
+             var change = verification.Start(clock.UtcNow);
+             if (change is not null) repository.Add(change);
++
+             var session = verification.ProviderSessionId is null
+                 ? await provider.CreateSessionAsync(verification.ExternalUserId, token)
+                 : await provider.GetSessionAsync(verification.ProviderSessionId, token);
++
+             await ApplyAsync(verification, session, configuration, token);
++
+             if (session.VerificationUrl is null)
+-                throw new ApplicationFailureException(FailureKind.Conflict, "kyc.session_unavailable", "Verification session cannot be opened. Refresh its status.");
++                throw new ApplicationFailureException(
++                    FailureKind.Conflict,
++                    "kyc.session_unavailable",
++                    "Verification session cannot be opened. Refresh its status.");
++
+             return new KycSessionResponse(session.SessionId, session.VerificationUrl, configuration.Sandbox);
+         }, ct);
+     }
+@@ -117,4 +145,28 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
+             manual ?? verification?.CanAccess(configuration.Name, configuration.ConfigurationId, configuration.Sandbox) ?? false,
+             configuration.Sandbox, manual == false ? "kyc.manual_rejection" : verification?.FailureCode, verification?.UpdatedAt);
+     }
++
++    public Task<KycPersonalDetailsResponse> SavePersonalDetailsAsync(SavePersonalDetailsRequest request, CancellationToken ct)
++    {
++        RequireEmail();
++        var tax = Rnokpp.Parse(request.TaxNumber).Value; // валідація + нормалізація
++        var now = clock.UtcNow;
++        return unitOfWork.ExecuteAsync(user.Profile.Id, async token =>
++        {
++            var existing = await repository.GetPersonalDetailsAsync(user.Profile.Id, token);
++            if (existing is null)
++            {
++                existing = new KycPersonalDetails(user.Profile.Id, request.FullName, tax, request.DocumentType,
++                    request.DocumentNumber, request.DateOfIssue, request.IssuingAuthority, now);
++                repository.Add(existing);
++            }
++            else
++            {
++                existing.Update(request.FullName, tax, request.DocumentType, request.DocumentNumber,
++                    request.DateOfIssue, request.IssuingAuthority, now);
++            }
++            return new KycPersonalDetailsResponse(existing.FullName, existing.TaxNumber, existing.DocumentType,
++                existing.DocumentNumber, existing.DateOfIssue, existing.IssuingAuthority, existing.UpdatedAt);
++        }, ct);
++    }
+ }
+diff --git a/src/Flenta.Application/Features/Telegram/TelegramLinkService.cs b/src/Flenta.Application/Features/Telegram/TelegramLinkService.cs
+index d646f52..3ca5c73 100644
+--- a/src/Flenta.Application/Features/Telegram/TelegramLinkService.cs
++++ b/src/Flenta.Application/Features/Telegram/TelegramLinkService.cs
+@@ -24,9 +24,48 @@ public sealed class TelegramLinkService(
+     private const string BotUsername = "FlentaVerificationBot";
+     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
+ 
+-    public async Task<TelegramLinkResponse> CreateLinkAsync(
+-        CancellationToken ct)
++    // public async Task<TelegramLinkResponse> CreateLinkAsync(CancellationToken ct)
++    // {
++    //     var now = clock.UtcNow;
++    //     var expiresAt = now.Add(TokenLifetime);
++
++    //     var tokenBytes = RandomNumberGenerator.GetBytes(32);
++    //     var token = Convert.ToBase64String(tokenBytes)
++    //         .TrimEnd('=')
++    //         .Replace('+', '-')
++    //         .Replace('/', '_');
++
++    //     var tokenHash = Convert.ToHexString(
++    //         SHA256.HashData(Encoding.UTF8.GetBytes(token)))
++    //         .ToLowerInvariant();
++
++    //     await repository.DeleteLinkTokensAsync(currentUser.Profile.Id, ct);
++
++    //     var result = await repository.CreateLinkTokenAsync(
++    //         currentUser.Profile.Id,
++    //         tokenHash,
++    //         now,
++    //         expiresAt,
++    //         ct);
++
++    //     if (result == TelegramLinkTokenCreationResult.UserAlreadyLinked)
++    //     {
++    //         throw new ApplicationFailureException(
++    //             FailureKind.Conflict,
++    //             "telegram.already_linked",
++    //             "A Telegram account is already linked to this user.");
++    //     }
++
++    //     return new TelegramLinkResponse(
++    //         $"https://t.me/{BotUsername}?start={token}",
++    //         expiresAt);
++    // }
++
++    public async Task<TelegramLinkResponse> CreateLinkAsync(CancellationToken ct)
+     {
++        var userId = currentUser.Profile.Id;
++        Console.WriteLine($"[CreateLinkAsync] START userId={userId}");
++
+         var now = clock.UtcNow;
+         var expiresAt = now.Add(TokenLifetime);
+ 
+@@ -40,26 +79,52 @@ public sealed class TelegramLinkService(
+             SHA256.HashData(Encoding.UTF8.GetBytes(token)))
+             .ToLowerInvariant();
+ 
+-        var result = await repository.CreateLinkTokenAsync(
+-            currentUser.Profile.Id,
+-            tokenHash,
+-            now,
+-            expiresAt,
+-            ct);
++        Console.WriteLine($"[CreateLinkAsync] token generated prefix={token[..6]} len={token.Length} hashPrefix={tokenHash[..8]} expiresAt={expiresAt:O}");
++
++        Console.WriteLine($"[CreateLinkAsync] calling DeleteLinkTokensAsync userId={userId}");
++        try
++        {
++            await repository.DeleteLinkTokensAsync(userId, ct);
++            Console.WriteLine($"[CreateLinkAsync] DeleteLinkTokensAsync OK userId={userId}");
++        }
++        catch (Exception ex)
++        {
++            Console.WriteLine($"[CreateLinkAsync] DeleteLinkTokensAsync FAILED userId={userId} {ex.GetType().Name}: {ex.Message}");
++            Console.WriteLine(ex.StackTrace);
++            throw;
++        }
++
++        Console.WriteLine($"[CreateLinkAsync] calling CreateLinkTokenAsync userId={userId}");
++        TelegramLinkTokenCreationResult result;
++        try
++        {
++            result = await repository.CreateLinkTokenAsync(userId, tokenHash, now, expiresAt, ct);
++            Console.WriteLine($"[CreateLinkAsync] CreateLinkTokenAsync OK userId={userId} result={result}");
++        }
++        catch (Exception ex)
++        {
++            Console.WriteLine($"[CreateLinkAsync] CreateLinkTokenAsync FAILED userId={userId} {ex.GetType().Name}: {ex.Message}");
++            Console.WriteLine(ex.StackTrace);
++            throw;
++        }
+ 
+         if (result == TelegramLinkTokenCreationResult.UserAlreadyLinked)
+         {
++            Console.WriteLine($"[CreateLinkAsync] UserAlreadyLinked userId={userId}");
+             throw new ApplicationFailureException(
+                 FailureKind.Conflict,
+                 "telegram.already_linked",
+                 "A Telegram account is already linked to this user.");
+         }
+ 
++        Console.WriteLine($"[CreateLinkAsync] DONE userId={userId}");
+         return new TelegramLinkResponse(
+             $"https://t.me/{BotUsername}?start={token}",
+             expiresAt);
+     }
+ 
++    
++
+     public async Task<TelegramLinkStatusResponse> GetStatusAsync(
+         CancellationToken ct)
+     {
+diff --git a/src/Flenta.Application/Features/Telegram/TelegramPasswordRecoveryService.cs b/src/Flenta.Application/Features/Telegram/TelegramPasswordRecoveryService.cs
+index a2f695c..bfbd837 100644
+--- a/src/Flenta.Application/Features/Telegram/TelegramPasswordRecoveryService.cs
++++ b/src/Flenta.Application/Features/Telegram/TelegramPasswordRecoveryService.cs
+@@ -1,4 +1,4 @@
+-
++using Flenta.Application.Features.Auth;
+ using System.Globalization;
+ using System.Security.Cryptography;
+ using System.Text;
+@@ -130,4 +130,42 @@ public sealed class TelegramPasswordRecoveryService(
+             CryptographicOperations.ZeroMemory(payload);
+         }
+     }
++
++    public async Task<bool> CheckCodeAsync(
++        string phoneNumber,
++        string code,
++        CancellationToken cancellationToken)
++    {
++        if (code.Length != 6 || !code.All(char.IsAsciiDigit))
++            return false;
++
++        var target = await repository.FindRecoveryTargetByPhoneAsync(
++            phoneNumber.Trim(),
++            cancellationToken);
++
++        if (target is null)
++            return false;
++
++        var codeHash = CreateCodeHash(target.UserId, code);
++
++        return await repository.VerifyRecoveryAsync(
++            target.UserId,
++            codeHash,
++            clock.UtcNow,
++            cancellationToken);
++    }
++
++    public async Task<AuthSession?> VerifyAndCreateSessionAsync(
++        string phoneNumber,
++        string code,
++        CancellationToken cancellationToken)
++    {
++        var userId = await VerifyCodeAsync(phoneNumber, code, cancellationToken);
++        if (userId is null)
++            return null;
++
++        return await passwordReset.CreateSessionAsync(
++            userId.Value,
++            cancellationToken);
++    }
+ }
+diff --git a/src/Flenta.Domain/Entities/UserProfile.cs b/src/Flenta.Domain/Entities/UserProfile.cs
+index ac5b873..c226333 100644
+--- a/src/Flenta.Domain/Entities/UserProfile.cs
++++ b/src/Flenta.Domain/Entities/UserProfile.cs
+@@ -6,7 +6,7 @@ namespace Flenta.Domain.Entities;
+ public sealed class UserProfile : Entity
+ {
+     public UserProfile(Guid id, EmailAddress? email, string displayName, bool emailConfirmed, bool isAdmin = false, bool mfaEnabled = false, bool mfaVerified = false,
+-        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null) : base(id)
++        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null, string? fullName = null, DateOnly? dateOfBirth = null, string? taxNumber = null) : base(id)
+     {
+         Email = email;
+         EmailConfirmed = email != null && emailConfirmed;
+@@ -15,6 +15,9 @@ public sealed class UserProfile : Entity
+         ContactPhone = contactPhone;
+         IsAdmin = isAdmin; MfaEnabled = mfaEnabled; MfaVerified = mfaVerified;
+         Rename(displayName);
++        FullName = fullName;
++        DateOfBirth = dateOfBirth;
++        TaxNumber = taxNumber;
+     }
+ 
+     public string? Phone { get; }
+@@ -28,6 +31,10 @@ public sealed class UserProfile : Entity
+     public bool MfaVerified { get; }
+     public string DisplayName { get; private set; } = string.Empty;
+ 
++    public string? FullName { get; }
++    public DateOnly? DateOfBirth { get; }
++    public string? TaxNumber { get; }
++
+     public void Rename(string? displayName)
+     {
+         DisplayName = NormalizeDisplayName(displayName);
+diff --git a/src/Flenta.Infrastructure/Authentication/.gitkeep b/src/Flenta.Infrastructure/Authentication/.gitkeep
+deleted file mode 100644
+index e69de29..0000000
+diff --git a/src/Flenta.Infrastructure/Authentication/SupabaseAdminDirectory.cs b/src/Flenta.Infrastructure/Authentication/SupabaseAdminDirectory.cs
+index 2c732f5..592b733 100644
+--- a/src/Flenta.Infrastructure/Authentication/SupabaseAdminDirectory.cs
++++ b/src/Flenta.Infrastructure/Authentication/SupabaseAdminDirectory.cs
+@@ -164,4 +164,186 @@ internal sealed class SupabaseAdminDirectory(HttpClient client, IOptions<Supabas
+ 
+     private static ApplicationFailureException Unavailable() =>
+         new(FailureKind.Unavailable, "admin.directory_unavailable", "Client information is temporarily unavailable. Try again later.");
+-}
++
++    public async Task<Guid> CreateUserAsync(string email, string password, string displayName,
++        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken ct)
++    {
++        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
++            throw Unavailable();
++
++        using var request = new HttpRequestMessage(HttpMethod.Post,
++            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users");
++        request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
++        if (!admin.Value.SupabaseSecretKey.StartsWith("sb_secret_", StringComparison.Ordinal))
++            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Value.SupabaseSecretKey);
++
++        var payload = new Dictionary<string, object?>
++        {
++            ["email"] = email,
++            ["password"] = password,
++            ["email_confirm"] = true,
++            ["user_metadata"] = new
++            {
++                display_name = displayName,
++                full_name = fullName,
++                date_of_birth = dateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
++                contact_phone = contactPhone,
++                tax_number = taxNumber,
++            },
++        };
++
++        if (!string.IsNullOrWhiteSpace(contactPhone))
++        {
++            payload["phone"] = contactPhone;
++            payload["phone_confirm"] = true;
++        }
++
++        request.Content = JsonContent.Create(payload);
++
++        try
++        {
++            using var response = await client.SendAsync(request, ct);
++            if (response.StatusCode == HttpStatusCode.TooManyRequests)
++                throw new ApplicationFailureException(FailureKind.RateLimited, "admin.rate_limited", "The registration service is busy. Try again later.");
++
++            if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
++            {
++                string? errorCode = null;
++                try
++                {
++                    var body = await response.Content.ReadAsStringAsync(ct);
++                    if (!string.IsNullOrEmpty(body))
++                    {
++                        using var err = JsonDocument.Parse(body);
++                        if (err.RootElement.ValueKind == JsonValueKind.Object
++                            && err.RootElement.TryGetProperty("error_code", out var ec)
++                            && ec.ValueKind == JsonValueKind.String)
++                        {
++                            errorCode = ec.GetString();
++                        }
++                    }
++                }
++                catch (JsonException) { }
++
++                if (errorCode is "email_exists" or "user_already_exists")
++                    throw new EmailAlreadyExistsException();
++
++                throw new ApplicationFailureException(FailureKind.Conflict, "auth.registration_failed", "Registration could not be completed.");
++            }
++
++            if (!response.IsSuccessStatusCode) throw Unavailable();
++
++            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
++            if (json.RootElement.ValueKind != JsonValueKind.Object
++                || !json.RootElement.TryGetProperty("id", out var idEl)
++                || idEl.ValueKind != JsonValueKind.String
++                || !Guid.TryParse(idEl.GetString(), out var id) || id == Guid.Empty)
++                throw Unavailable();
++            return id;
++        }
++        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
++            || failure is OperationCanceledException && !ct.IsCancellationRequested)
++        {
++            throw Unavailable();
++        }
++    }
++
++    public async Task<AuthSession> CreateSessionAsync(Guid userId, CancellationToken ct)
++    {
++        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
++            throw Unavailable();
++
++        using var userRequest = new HttpRequestMessage(HttpMethod.Get,
++            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users/{userId:D}");
++        AddAdminHeaders(userRequest);
++
++        string? email;
++        try
++        {
++            using var userResponse = await client.SendAsync(userRequest, ct);
++            if (!userResponse.IsSuccessStatusCode) throw Unavailable();
++            using var userJson = await JsonDocument.ParseAsync(
++                await userResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
++            email = userJson.RootElement.TryGetProperty("email", out var emailEl)
++                && emailEl.ValueKind == JsonValueKind.String ? emailEl.GetString() : null;
++        }
++        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
++            || failure is OperationCanceledException && !ct.IsCancellationRequested)
++        { throw Unavailable(); }
++        if (string.IsNullOrWhiteSpace(email)) throw Unavailable();
++
++        using var linkRequest = new HttpRequestMessage(HttpMethod.Post,
++            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/generate_link");
++        AddAdminHeaders(linkRequest);
++        linkRequest.Content = JsonContent.Create(new { type = "magiclink", email });
++
++        string emailOtp;
++        try
++        {
++            using var linkResponse = await client.SendAsync(linkRequest, ct);
++            if (!linkResponse.IsSuccessStatusCode) throw Unavailable();
++            using var linkJson = await JsonDocument.ParseAsync(
++                await linkResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
++            if (!linkJson.RootElement.TryGetProperty("email_otp", out var otpEl)
++                || otpEl.ValueKind != JsonValueKind.String) throw Unavailable();
++            emailOtp = otpEl.GetString() ?? throw Unavailable();
++        }
++        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
++            || failure is OperationCanceledException && !ct.IsCancellationRequested)
++        { throw Unavailable(); }
++
++        using var verifyRequest = new HttpRequestMessage(HttpMethod.Post,
++            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/verify");
++        verifyRequest.Headers.Add("apikey", supabase.Value.PublishableKey);
++        verifyRequest.Content = JsonContent.Create(new { email, token = emailOtp, type = "magiclink" });
++
++        try
++        {
++            using var verifyResponse = await client.SendAsync(verifyRequest, ct);
++            if (!verifyResponse.IsSuccessStatusCode) throw Unavailable();
++            using var verifyJson = await JsonDocument.ParseAsync(
++                await verifyResponse.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
++            return SupabaseAuthClient.ReadSession(verifyJson.RootElement);
++        }
++        catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException
++            || failure is OperationCanceledException && !ct.IsCancellationRequested)
++        { throw Unavailable(); }
++    }
++
++    private void AddAdminHeaders(HttpRequestMessage request)
++    {
++        request.Headers.Add("apikey", admin.Value.SupabaseSecretKey);
++        if (!admin.Value.SupabaseSecretKey.StartsWith("sb_secret_", StringComparison.Ordinal))
++            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Value.SupabaseSecretKey);
++    }
++
++    public async Task<string?> GetEmailAsync(Guid userId, CancellationToken ct)
++    {
++        if (!supabase.Value.Enabled || string.IsNullOrWhiteSpace(admin.Value.SupabaseSecretKey))
++            throw Unavailable();
++
++        using var request = new HttpRequestMessage(HttpMethod.Get,
++            $"{supabase.Value.Url.TrimEnd('/')}/auth/v1/admin/users/{userId:D}");
++        AddAdminHeaders(request);
++
++        try
++        {
++            using var response = await client.SendAsync(request, ct);
++            if (!response.IsSuccessStatusCode) throw Unavailable();
++
++            using var json = await JsonDocument.ParseAsync(
++                await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
++
++            return json.RootElement.TryGetProperty("email", out var emailEl)
++                && emailEl.ValueKind == JsonValueKind.String
++                ? emailEl.GetString()
++                : null;
++        }
++        catch (Exception failure) when (
++            failure is HttpRequestException or IOException or JsonException ||
++            failure is OperationCanceledException && !ct.IsCancellationRequested)
++        {
++            throw Unavailable();
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Infrastructure/Authentication/SupabaseAuthClient.cs b/src/Flenta.Infrastructure/Authentication/SupabaseAuthClient.cs
+index 1b336e6..c4d7e6a 100644
+--- a/src/Flenta.Infrastructure/Authentication/SupabaseAuthClient.cs
++++ b/src/Flenta.Infrastructure/Authentication/SupabaseAuthClient.cs
+@@ -1,3 +1,4 @@
++using System.Globalization;
+ using System.Net;
+ using System.Net.Http.Headers;
+ using System.Net.Http.Json;
+@@ -102,8 +103,27 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
+             }
+             var contact = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("contact_phone", out var field)
+                 && field.ValueKind == JsonValueKind.String ? PhoneNumber.Normalize(field.GetString()) : null;
++
++            string? fullName = null;
++            DateOnly? dateOfBirth = null;
++            string? taxNumber = null;
++            if (data.ValueKind == JsonValueKind.Object)
++            {
++                if (data.TryGetProperty("full_name", out var fn) && fn.ValueKind == JsonValueKind.String
++                    && fn.GetString()?.Trim() is { Length: > 0 and <= 100 } nameText && !nameText.Any(char.IsControl))
++                    fullName = nameText;
++                if (data.TryGetProperty("date_of_birth", out var dob) && dob.ValueKind == JsonValueKind.String
++                    && DateOnly.TryParseExact(dob.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
++                        DateTimeStyles.None, out var parsedDob))
++                    dateOfBirth = parsedDob;
++                if (data.TryGetProperty("tax_number", out var tn) && tn.ValueKind == JsonValueKind.String
++                    && tn.GetString()?.Trim() is { Length: 10 } taxText && taxText.All(char.IsAsciiDigit))
++                    taxNumber = taxText;
++            }
++
+             return new UserProfile(id, string.IsNullOrEmpty(email) ? null : EmailAddress.Create(email), displayName, confirmed,
+-                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact);
++                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact,
++                fullName, dateOfBirth, taxNumber);
+         }
+         catch (DomainValidationException)
+         {
+@@ -157,4 +177,4 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
+     };
+ 
+     internal static ApplicationFailureException Unavailable() => new(FailureKind.Unavailable, "auth.provider_unavailable", "Authentication service is unavailable. Try again later.");
+-}
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Infrastructure/Authentication/SupabaseIdentityProvider.cs b/src/Flenta.Infrastructure/Authentication/SupabaseIdentityProvider.cs
+index b4d8014..ead64c0 100644
+--- a/src/Flenta.Infrastructure/Authentication/SupabaseIdentityProvider.cs
++++ b/src/Flenta.Infrastructure/Authentication/SupabaseIdentityProvider.cs
+@@ -3,7 +3,7 @@ using Flenta.Application.Features.Auth;
+ 
+ namespace Flenta.Infrastructure.Authentication;
+ 
+-internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIdentityProvider
++internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client, SupabaseAdminDirectory admin) : IIdentityProvider
+ {
+     public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null)
+     {
+@@ -26,7 +26,7 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
+     public async Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken) =>
+         SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=pkce", new { auth_code = code, code_verifier = codeVerifier }, null, cancellationToken));
+ 
+-        public async Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken)
++    public async Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken)
+     {
+         await client.SendAsync(HttpMethod.Post, "recover", new { email }, null, cancellationToken);
+     }
+@@ -44,4 +44,16 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
+     {
+         await client.SendAsync(HttpMethod.Post, "logout?scope=local", null, accessToken, cancellationToken);
+     }
+-}
++
++    public async Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName,
++        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken)
++    {
++        try
++        {
++            await admin.CreateUserAsync(email, password, displayName, fullName, dateOfBirth, contactPhone, taxNumber, cancellationToken);
++        }
++        catch (EmailAlreadyExistsException) { }
++
++        return await LoginAsync(email, password, cancellationToken);
++    }
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Infrastructure/DependencyInjection.cs b/src/Flenta.Infrastructure/DependencyInjection.cs
+index dd382db..2175a99 100644
+--- a/src/Flenta.Infrastructure/DependencyInjection.cs
++++ b/src/Flenta.Infrastructure/DependencyInjection.cs
+@@ -128,6 +128,8 @@ public static class DependencyInjection
+             var settings = provider.GetRequiredService<IOptions<BankingOptions>>().Value;
+             return new SandboxFeePolicy(settings.IbanFeeRate, Money.FromMinorUnits(settings.MinimumIbanFeeMinorUnits));
+         });
++        services.AddHttpClient<SupabaseAdminDirectory>();        
++        services.AddSingleton<ISupabasePasswordReset>(sp => sp.GetRequiredService<SupabaseAdminDirectory>());
+         return services;
+     }
+ }
+diff --git a/src/Flenta.Infrastructure/Kyc/BankingDbContext.Kyc.cs b/src/Flenta.Infrastructure/Kyc/BankingDbContext.Kyc.cs
+index 0074692..7ef0d6d 100644
+--- a/src/Flenta.Infrastructure/Kyc/BankingDbContext.Kyc.cs
++++ b/src/Flenta.Infrastructure/Kyc/BankingDbContext.Kyc.cs
+@@ -9,6 +9,7 @@ public sealed partial class BankingDbContext
+     public DbSet<KycVerification> KycVerifications => Set<KycVerification>();
+     public DbSet<KycReviewEvent> KycReviewEvents => Set<KycReviewEvent>();
+     public DbSet<KycWebhookReceipt> KycWebhookReceipts => Set<KycWebhookReceipt>();
++    public DbSet<KycPersonalDetails> KycPersonalDetails => Set<KycPersonalDetails>();
+ 
+     private static void ConfigureKyc(ModelBuilder model)
+     {
+@@ -55,5 +56,16 @@ public sealed partial class BankingDbContext
+         receipt.HasKey(r => r.Digest);
+         receipt.Property(r => r.Digest).HasMaxLength(64);
+         receipt.HasIndex(r => new { r.OwnerId, r.ReceivedAt });
++
++        var details = model.Entity<KycPersonalDetails>();
++        details.ToTable("personal_details", "kyc");
++        details.HasKey(d => d.Id);
++        details.Property(d => d.Id).ValueGeneratedNever();
++        details.HasIndex(d => d.OwnerId).IsUnique();
++        details.Property(d => d.FullName).HasMaxLength(100);
++        details.Property(d => d.TaxNumber).HasMaxLength(10);
++        details.Property(d => d.DocumentType).HasMaxLength(16);
++        details.Property(d => d.DocumentNumber).HasMaxLength(32);
++        details.Property(d => d.IssuingAuthority).HasMaxLength(200);
+     }
+-}
++}
+\ No newline at end of file
+diff --git a/src/Flenta.Infrastructure/Kyc/PostgresKycRepository.cs b/src/Flenta.Infrastructure/Kyc/PostgresKycRepository.cs
+index b0c7021..32379e0 100644
+--- a/src/Flenta.Infrastructure/Kyc/PostgresKycRepository.cs
++++ b/src/Flenta.Infrastructure/Kyc/PostgresKycRepository.cs
+@@ -42,6 +42,9 @@ internal sealed class PostgresKycRepository(BankingDbContext db) : IKycRepositor
+     });
+     public Task<KycIdentitySnapshot?> LatestIdentityAsync(Guid verificationId, CancellationToken ct) => StorageAsync(() =>
+         db.IdentitySnapshots.AsNoTracking().Where(s => s.VerificationId == verificationId).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).FirstOrDefaultAsync(ct));
++    public Task<KycPersonalDetails?> GetPersonalDetailsAsync(Guid ownerId, CancellationToken ct) => StorageAsync(() =>
++        db.KycPersonalDetails.SingleOrDefaultAsync(d => d.OwnerId == ownerId, ct));
++    public void Add(KycPersonalDetails details) => db.KycPersonalDetails.Add(details);
+     public void Add(KycIdentitySnapshot snapshot) => db.IdentitySnapshots.Add(snapshot);
+     public void Add(KycVerification verification) => db.KycVerifications.Add(verification);
+     public void Add(KycReviewEvent reviewEvent) => db.KycReviewEvents.Add(reviewEvent);
+diff --git a/src/Flenta.Infrastructure/Persistence/Banking/Migrations/BankingDbContextModelSnapshot.cs b/src/Flenta.Infrastructure/Persistence/Banking/Migrations/BankingDbContextModelSnapshot.cs
+index 4880c14..812495a 100644
+--- a/src/Flenta.Infrastructure/Persistence/Banking/Migrations/BankingDbContextModelSnapshot.cs
++++ b/src/Flenta.Infrastructure/Persistence/Banking/Migrations/BankingDbContextModelSnapshot.cs
+@@ -434,6 +434,56 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
+                     b.ToTable("identity_snapshots", "kyc");
+                 });
+ 
++            modelBuilder.Entity("Flenta.Domain.Entities.KycPersonalDetails", b =>
++                {
++                    b.Property<Guid>("Id")
++                        .HasColumnType("uuid");
++
++                    b.Property<DateTimeOffset>("CreatedAt")
++                        .HasColumnType("timestamp with time zone");
++
++                    b.Property<DateOnly>("DateOfIssue")
++                        .HasColumnType("date");
++
++                    b.Property<string>("DocumentNumber")
++                        .IsRequired()
++                        .HasMaxLength(32)
++                        .HasColumnType("character varying(32)");
++
++                    b.Property<string>("DocumentType")
++                        .IsRequired()
++                        .HasMaxLength(16)
++                        .HasColumnType("character varying(16)");
++
++                    b.Property<string>("FullName")
++                        .IsRequired()
++                        .HasMaxLength(100)
++                        .HasColumnType("character varying(100)");
++
++                    b.Property<string>("IssuingAuthority")
++                        .IsRequired()
++                        .HasMaxLength(200)
++                        .HasColumnType("character varying(200)");
++
++                    b.Property<Guid>("OwnerId")
++                        .HasColumnType("uuid");
++
++                    b.Property<string>("TaxNumber")
++                        .IsRequired()
++                        .HasMaxLength(10)
++                        .HasColumnType("character varying(10)");
++
++                    b.Property<DateTimeOffset>("UpdatedAt")
++                        .HasColumnType("timestamp with time zone");
++
++                    b.HasKey("Id");
++
++                    b.HasIndex("OwnerId")
++                        .IsUnique();
++
++                    b.ToTable("personal_details", "kyc");
++                });
++
+             modelBuilder.Entity("Flenta.Domain.Entities.KycReviewEvent", b =>
+                 {
+                     b.Property<Guid>("Id")
+diff --git a/src/Flenta.Infrastructure/Telegram/PostgresTelegramLinkRepository.cs b/src/Flenta.Infrastructure/Telegram/PostgresTelegramLinkRepository.cs
+index c15385c..e49c2ee 100644
+--- a/src/Flenta.Infrastructure/Telegram/PostgresTelegramLinkRepository.cs
++++ b/src/Flenta.Infrastructure/Telegram/PostgresTelegramLinkRepository.cs
+@@ -1,4 +1,3 @@
+-
+ using System.Buffers.Binary;
+ using System.Security.Cryptography;
+ using System.Text;
+@@ -14,8 +13,18 @@ internal sealed class PostgresTelegramLinkRepository(
+     BankingDbContext db) :
+     ITelegramLinkRepository,
+     ITelegramPasswordRecoveryRepository
+-
+ {
++    private static void Log(string tag, string msg) =>
++        Console.WriteLine($"[{DateTimeOffset.UtcNow:O}] [{tag}] {msg}");
++
++    private static void LogEx(string tag, string msg, Exception ex)
++    {
++        Log(tag, $"{msg} | {ex.GetType().Name}: {ex.Message}");
++        Log(tag, $"StackTrace: {ex.StackTrace}");
++        if (ex.InnerException is not null)
++            Log(tag, $"Inner: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}");
++    }
++
+     public Task<TelegramLinkInfo?> GetLinkAsync(
+         Guid userId,
+         CancellationToken cancellationToken)
+@@ -23,6 +32,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (userId == Guid.Empty)
+             throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+ 
++        Log("GetLinkAsync", $"START userId={userId}");
++
+         return StorageAsync(() =>
+             db.TelegramLinks
+                 .AsNoTracking()
+@@ -33,13 +44,14 @@ internal sealed class PostgresTelegramLinkRepository(
+                 .SingleOrDefaultAsync(cancellationToken));
+     }
+ 
+-
+     public Task<TelegramRecoveryTarget?> FindRecoveryTargetByPhoneAsync(
+         string phoneNumber,
+         CancellationToken cancellationToken)
+     {
+         ValidatePhoneNumber(phoneNumber);
+ 
++        Log("FindRecoveryTargetByPhoneAsync", $"START phone={phoneNumber}");
++
+         return StorageAsync(() =>
+             db.TelegramLinks
+                 .AsNoTracking()
+@@ -66,6 +78,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (expiresAt <= now)
+             throw new ArgumentException("Expiration must be after creation.");
+ 
++        Log("CreateOrReplaceRecoveryAsync", $"START userId={userId} codeHashPrefix={codeHash[..8]}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -76,9 +90,12 @@ internal sealed class PostgresTelegramLinkRepository(
+             var linked = await db.TelegramLinks
+                 .AnyAsync(x => x.UserId == userId, cancellationToken);
+ 
++            Log("CreateOrReplaceRecoveryAsync", $"linked={linked} userId={userId}");
++
+             if (!linked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CreateOrReplaceRecoveryAsync", $"NotLinked userId={userId}");
+                 return TelegramRecoveryCreationResult.NotLinked;
+             }
+ 
+@@ -90,6 +107,7 @@ internal sealed class PostgresTelegramLinkRepository(
+                 if (now - recovery.LastRequestedAt < TimeSpan.FromSeconds(60))
+                 {
+                     await transaction.CommitAsync(cancellationToken);
++                    Log("CreateOrReplaceRecoveryAsync", $"Cooldown userId={userId}");
+                     return TelegramRecoveryCreationResult.Cooldown;
+                 }
+ 
+@@ -97,6 +115,7 @@ internal sealed class PostgresTelegramLinkRepository(
+                     recovery.RequestsInWindow >= 3)
+                 {
+                     await transaction.CommitAsync(cancellationToken);
++                    Log("CreateOrReplaceRecoveryAsync", $"LimitReached userId={userId}");
+                     return TelegramRecoveryCreationResult.LimitReached;
+                 }
+ 
+@@ -112,9 +131,20 @@ internal sealed class PostgresTelegramLinkRepository(
+                         expiresAt));
+             }
+ 
++            Log("CreateOrReplaceRecoveryAsync", $"calling SaveChangesAsync userId={userId}");
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("CreateOrReplaceRecoveryAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("CreateOrReplaceRecoveryAsync", $"SaveChangesAsync FAILED userId={userId}", ex);
++                throw;
++            }
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+             await transaction.CommitAsync(cancellationToken);
++            Log("CreateOrReplaceRecoveryAsync", $"DONE userId={userId}");
+ 
+             return TelegramRecoveryCreationResult.Created;
+         });
+@@ -132,6 +162,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
+             throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
+ 
++        Log("TryConsumeRecoveryAsync", $"START userId={userId}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -145,6 +177,7 @@ internal sealed class PostgresTelegramLinkRepository(
+             if (recovery is null || !recovery.IsUsable(now))
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("TryConsumeRecoveryAsync", $"not usable userId={userId}");
+                 return false;
+             }
+ 
+@@ -162,6 +195,7 @@ internal sealed class PostgresTelegramLinkRepository(
+             {
+                 recovery.RegisterFailedAttempt();
+ 
++                Log("TryConsumeRecoveryAsync", $"mismatch -> RegisterFailedAttempt userId={userId}");
+                 await db.SaveChangesAsync(cancellationToken);
+                 await transaction.CommitAsync(cancellationToken);
+ 
+@@ -173,11 +207,11 @@ internal sealed class PostgresTelegramLinkRepository(
+             await db.SaveChangesAsync(cancellationToken);
+             await transaction.CommitAsync(cancellationToken);
+ 
++            Log("TryConsumeRecoveryAsync", $"DONE consumed userId={userId}");
+             return true;
+         });
+     }
+ 
+-
+     public Task<bool> UnlinkAsync(
+         Guid userId,
+         CancellationToken cancellationToken)
+@@ -185,6 +219,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (userId == Guid.Empty)
+             throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+ 
++        Log("UnlinkAsync", $"START userId={userId}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -193,48 +229,53 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+ 
+             var recovery = await db.TelegramPasswordRecoveries
+-          .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
++                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+ 
+             var link = await db.TelegramLinks
+-                .FirstOrDefaultAsync(
+-                    x => x.UserId == userId,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+ 
+             var tokens = await db.TelegramLinkTokens
+                 .Where(x => x.UserId == userId)
+                 .ToListAsync(cancellationToken);
+ 
++            Log("UnlinkAsync", $"found link={(link is not null)} tokens={tokens.Count} recovery={(recovery is not null)} userId={userId}");
++
+             if (link is not null)
+                 db.TelegramLinks.Remove(link);
+ 
+             if (tokens.Count > 0)
+                 db.TelegramLinkTokens.RemoveRange(tokens);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("UnlinkAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("UnlinkAsync", $"SaveChangesAsync FAILED userId={userId}", ex);
++                throw;
++            }
+ 
++            await transaction.CommitAsync(cancellationToken);
++            Log("UnlinkAsync", $"DONE userId={userId}");
+             return link is not null;
+         });
+     }
+ 
+-    public Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
++    public Task<bool> VerifyRecoveryAsync(
+         Guid userId,
+-        string tokenHash,
+-        DateTimeOffset createdAt,
+-        DateTimeOffset expiresAt,
++        string codeHash,
++        DateTimeOffset now,
+         CancellationToken cancellationToken)
+     {
+         if (userId == Guid.Empty)
+             throw new ArgumentException("User ID cannot be empty.", nameof(userId));
+ 
+-        if (string.IsNullOrWhiteSpace(tokenHash) || tokenHash.Length != 64)
+-            throw new ArgumentException(
+-                "Token hash must contain 64 characters.",
+-                nameof(tokenHash));
++        if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
++            throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
+ 
+-        if (expiresAt <= createdAt)
+-            throw new ArgumentException(
+-                "Token expiration must be after creation.");
++        Log("VerifyRecoveryAsync", $"START userId={userId}");
+ 
+         return StorageAsync(async () =>
+         {
+@@ -243,33 +284,97 @@ internal sealed class PostgresTelegramLinkRepository(
+ 
+             await AcquireLockAsync($"user:{userId:N}", cancellationToken);
+ 
++            var recovery = await db.TelegramPasswordRecoveries
++                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
++
++            if (recovery is null || !recovery.IsUsable(now))
++            {
++                await transaction.CommitAsync(cancellationToken);
++                Log("VerifyRecoveryAsync", $"not usable userId={userId}");
++                return false;
++            }
++
++            var expected = Encoding.ASCII.GetBytes(recovery.CodeHash);
++            var supplied = Encoding.ASCII.GetBytes(codeHash);
++
++            var matches = CryptographicOperations.FixedTimeEquals(expected, supplied);
++
++            CryptographicOperations.ZeroMemory(expected);
++            CryptographicOperations.ZeroMemory(supplied);
++
++            if (!matches)
++            {
++                recovery.RegisterFailedAttempt();
++                await db.SaveChangesAsync(cancellationToken);
++                await transaction.CommitAsync(cancellationToken);
++                Log("VerifyRecoveryAsync", $"mismatch -> RegisterFailedAttempt userId={userId}");
++                return false;
++            }
++
++            await transaction.CommitAsync(cancellationToken);
++            Log("VerifyRecoveryAsync", $"DONE ok (not consumed) userId={userId}");
++            return true;
++        });
++    }
++
++    public async Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
++        Guid userId,
++        string tokenHash,
++        DateTimeOffset createdAt,
++        DateTimeOffset expiresAt,
++        CancellationToken cancellationToken)
++    {
++        var conn = db.Database.GetDbConnection();
++        Log("CreateLinkTokenAsync",
++            $"START userId={userId} hashPrefix={tokenHash[..8]} host={conn.DataSource} db={conn.Database}");
++
++        try
++        {
+             var alreadyLinked = await db.TelegramLinks
++                .AsNoTracking()
+                 .AnyAsync(x => x.UserId == userId, cancellationToken);
+ 
++            Log("CreateLinkTokenAsync", $"alreadyLinked={alreadyLinked} userId={userId}");
++
+             if (alreadyLinked)
+             {
+-                await transaction.CommitAsync(cancellationToken);
++                Log("CreateLinkTokenAsync", $"returning UserAlreadyLinked userId={userId}");
+                 return TelegramLinkTokenCreationResult.UserAlreadyLinked;
+             }
+ 
+-            var previousTokens = await db.TelegramLinkTokens
+-                .Where(x => x.UserId == userId && x.ConsumedAt == null)
+-                .ToListAsync(cancellationToken);
+-
+-            db.TelegramLinkTokens.RemoveRange(previousTokens);
+-
+-            db.TelegramLinkTokens.Add(new TelegramLinkToken(
++            var entity = new TelegramLinkToken(
+                 Guid.NewGuid(),
+                 userId,
+                 tokenHash,
+                 createdAt,
+-                expiresAt));
++                expiresAt);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            await db.TelegramLinkTokens.AddAsync(entity, cancellationToken);
++            Log("CreateLinkTokenAsync", $"entity added id={entity.Id} calling SaveChangesAsync");
++
++            int affected;
++            try
++            {
++                affected = await db.SaveChangesAsync(cancellationToken);
++                Log("CreateLinkTokenAsync", $"SaveChangesAsync OK affected={affected} id={entity.Id}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("CreateLinkTokenAsync", $"SaveChangesAsync FAILED id={entity.Id}", ex);
++                throw;
++            }
++
++            if (affected == 0)
++                Log("CreateLinkTokenAsync", $"WARNING affected=0 — запис НЕ виконано! id={entity.Id}");
+ 
++            Log("CreateLinkTokenAsync", $"DONE id={entity.Id}");
+             return TelegramLinkTokenCreationResult.Created;
+-        });
++        }
++        catch (Exception ex)
++        {
++            LogEx("CreateLinkTokenAsync", $"FAILED userId={userId}", ex);
++            throw;
++        }
+     }
+ 
+     public Task<TelegramLinkTokenReservationResult> ReserveLinkTokenAsync(
+@@ -282,6 +387,9 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (telegramUserId <= 0 || chatId <= 0)
+             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+ 
++        Log("ReserveLinkTokenAsync",
++            $"START hashPrefix={tokenHash[..8]} tgUserId={telegramUserId} chatId={chatId}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -291,15 +399,14 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"telegram:{telegramUserId}", cancellationToken);
+ 
+             var token = await db.TelegramLinkTokens
+-                .FirstOrDefaultAsync(
+-                    x => x.TokenHash == tokenHash,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+ 
+             if (token is null ||
+                 token.ConsumedAt.HasValue ||
+                 token.ExpiresAt <= now)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("ReserveLinkTokenAsync", $"InvalidOrExpired hashPrefix={tokenHash[..8]}");
+                 return TelegramLinkTokenReservationResult.InvalidOrExpired;
+             }
+ 
+@@ -311,6 +418,8 @@ internal sealed class PostgresTelegramLinkRepository(
+                     token.PendingChatId == chatId;
+ 
+                 await transaction.CommitAsync(cancellationToken);
++                Log("ReserveLinkTokenAsync",
++                    $"already pending same={sameReservation} tgUserId={telegramUserId}");
+ 
+                 return sameReservation
+                     ? TelegramLinkTokenReservationResult.Reserved
+@@ -328,14 +437,25 @@ internal sealed class PostgresTelegramLinkRepository(
+             if (anotherReservationExists)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("ReserveLinkTokenAsync", $"AlreadyReserved (another) tgUserId={telegramUserId}");
+                 return TelegramLinkTokenReservationResult.AlreadyReserved;
+             }
+ 
+             token.Reserve(telegramUserId, chatId);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("ReserveLinkTokenAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("ReserveLinkTokenAsync", $"SaveChangesAsync FAILED tgUserId={telegramUserId}", ex);
++                throw;
++            }
+ 
++            await transaction.CommitAsync(cancellationToken);
++            Log("ReserveLinkTokenAsync", $"DONE Reserved tgUserId={telegramUserId}");
+             return TelegramLinkTokenReservationResult.Reserved;
+         });
+     }
+@@ -354,6 +474,9 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (telegramUserId <= 0 || chatId <= 0)
+             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+ 
++        Log("CompleteLinkAsync",
++            $"START hashPrefix={tokenHash[..8]} tgUserId={telegramUserId} phone={phoneNumber}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -362,15 +485,12 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"token:{tokenHash}", cancellationToken);
+ 
+             var token = await db.TelegramLinkTokens
+-                .FirstOrDefaultAsync(
+-                    x => x.TokenHash == tokenHash,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
+ 
+-            if (token is null ||
+-                token.ConsumedAt.HasValue ||
+-                token.ExpiresAt <= now)
++            if (token is null || token.ConsumedAt.HasValue || token.ExpiresAt <= now)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"InvalidOrExpired hashPrefix={tokenHash[..8]}");
+                 return TelegramLinkCompletionResult.InvalidOrExpired;
+             }
+ 
+@@ -378,6 +498,7 @@ internal sealed class PostgresTelegramLinkRepository(
+                 token.PendingChatId != chatId)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"ReservationMismatch hashPrefix={tokenHash[..8]}");
+                 return TelegramLinkCompletionResult.ReservationMismatch;
+             }
+ 
+@@ -387,32 +508,28 @@ internal sealed class PostgresTelegramLinkRepository(
+ 
+             var userAlreadyLinked = await db.TelegramLinks
+                 .AnyAsync(x => x.UserId == token.UserId, cancellationToken);
+-
+             if (userAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"UserAlreadyLinked userId={token.UserId}");
+                 return TelegramLinkCompletionResult.UserAlreadyLinked;
+             }
+ 
+             var telegramAlreadyLinked = await db.TelegramLinks
+-                .AnyAsync(
+-                    x => x.TelegramUserId == telegramUserId,
+-                    cancellationToken);
+-
++                .AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken);
+             if (telegramAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"TelegramAccountAlreadyLinked tgUserId={telegramUserId}");
+                 return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
+             }
+ 
+             var phoneAlreadyLinked = await db.TelegramLinks
+-                .AnyAsync(
+-                    x => x.PhoneNumber == phoneNumber,
+-                    cancellationToken);
+-
++                .AnyAsync(x => x.PhoneNumber == phoneNumber, cancellationToken);
+             if (phoneAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"PhoneNumberAlreadyLinked phone={phoneNumber}");
+                 return TelegramLinkCompletionResult.PhoneNumberAlreadyLinked;
+             }
+ 
+@@ -426,9 +543,19 @@ internal sealed class PostgresTelegramLinkRepository(
+ 
+             token.Consume(now);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("CompleteLinkAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("CompleteLinkAsync", $"SaveChangesAsync FAILED userId={token.UserId}", ex);
++                throw;
++            }
+ 
++            await transaction.CommitAsync(cancellationToken);
++            Log("CompleteLinkAsync", $"DONE Linked userId={token.UserId}");
+             return TelegramLinkCompletionResult.Linked;
+         });
+     }
+@@ -446,6 +573,9 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (telegramUserId <= 0 || chatId <= 0)
+             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
+ 
++        Log("CompleteReservedLinkAsync",
++            $"START tgUserId={telegramUserId} chatId={chatId} phone={phoneNumber}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -462,6 +592,8 @@ internal sealed class PostgresTelegramLinkRepository(
+             if (candidates.Count != 1)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync",
++                    $"InvalidOrExpired candidates={candidates.Count} tgUserId={telegramUserId}");
+                 return TelegramLinkCompletionResult.InvalidOrExpired;
+             }
+ 
+@@ -471,9 +603,7 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"token:{tokenHash}", cancellationToken);
+ 
+             var token = await db.TelegramLinkTokens
+-                .FirstOrDefaultAsync(
+-                    x => x.Id == tokenId,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.Id == tokenId, cancellationToken);
+ 
+             if (token is null ||
+                 token.ConsumedAt.HasValue ||
+@@ -482,6 +612,7 @@ internal sealed class PostgresTelegramLinkRepository(
+                 token.PendingChatId != chatId)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync", $"InvalidOrExpired (recheck) id={tokenId}");
+                 return TelegramLinkCompletionResult.InvalidOrExpired;
+             }
+ 
+@@ -502,39 +633,35 @@ internal sealed class PostgresTelegramLinkRepository(
+                 activeReservations[0] != token.Id)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync",
++                    $"InvalidOrExpired (active={activeReservations.Count}) id={token.Id}");
+                 return TelegramLinkCompletionResult.InvalidOrExpired;
+             }
+ 
+             var userAlreadyLinked = await db.TelegramLinks
+-                .AnyAsync(
+-                    x => x.UserId == token.UserId,
+-                    cancellationToken);
+-
++                .AnyAsync(x => x.UserId == token.UserId, cancellationToken);
+             if (userAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync", $"UserAlreadyLinked userId={token.UserId}");
+                 return TelegramLinkCompletionResult.UserAlreadyLinked;
+             }
+ 
+             var telegramAlreadyLinked = await db.TelegramLinks
+-                .AnyAsync(
+-                    x => x.TelegramUserId == telegramUserId,
+-                    cancellationToken);
+-
++                .AnyAsync(x => x.TelegramUserId == telegramUserId, cancellationToken);
+             if (telegramAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync", $"TelegramAccountAlreadyLinked tgUserId={telegramUserId}");
+                 return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
+             }
+ 
+             var phoneAlreadyLinked = await db.TelegramLinks
+-                .AnyAsync(
+-                    x => x.PhoneNumber == phoneNumber,
+-                    cancellationToken);
+-
++                .AnyAsync(x => x.PhoneNumber == phoneNumber, cancellationToken);
+             if (phoneAlreadyLinked)
+             {
+                 await transaction.CommitAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync", $"PhoneNumberAlreadyLinked phone={phoneNumber}");
+                 return TelegramLinkCompletionResult.PhoneNumberAlreadyLinked;
+             }
+ 
+@@ -548,9 +675,19 @@ internal sealed class PostgresTelegramLinkRepository(
+ 
+             token.Consume(now);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("CompleteReservedLinkAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("CompleteReservedLinkAsync", $"SaveChangesAsync FAILED userId={token.UserId}", ex);
++                throw;
++            }
+ 
++            await transaction.CommitAsync(cancellationToken);
++            Log("CompleteReservedLinkAsync", $"DONE Linked userId={token.UserId}");
+             return TelegramLinkCompletionResult.Linked;
+         });
+     }
+@@ -567,6 +704,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         if (leaseExpiresAt <= now)
+             throw new ArgumentException("Lease expiration must be after now.");
+ 
++        Log("TryAcquireUpdateAsync", $"START updateId={updateId}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -575,9 +714,7 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"update:{updateId}", cancellationToken);
+ 
+             var existing = await db.TelegramProcessedUpdates
+-                .FirstOrDefaultAsync(
+-                    x => x.UpdateId == updateId,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.UpdateId == updateId, cancellationToken);
+ 
+             if (existing is not null)
+             {
+@@ -585,20 +722,33 @@ internal sealed class PostgresTelegramLinkRepository(
+                     existing.LeaseExpiresAt > now)
+                 {
+                     await transaction.CommitAsync(cancellationToken);
++                    Log("TryAcquireUpdateAsync", $"skip processed={existing.ProcessedAt.HasValue} updateId={updateId}");
+                     return false;
+                 }
+ 
+                 existing.RenewLease(leaseExpiresAt);
++                Log("TryAcquireUpdateAsync", $"renew lease updateId={updateId}");
+             }
+             else
+             {
+                 db.TelegramProcessedUpdates.Add(
+                     new TelegramProcessedUpdate(updateId, leaseExpiresAt));
++                Log("TryAcquireUpdateAsync", $"add new updateId={updateId}");
+             }
+ 
+-            await db.SaveChangesAsync(cancellationToken);
+-            await transaction.CommitAsync(cancellationToken);
++            try
++            {
++                var affected = await db.SaveChangesAsync(cancellationToken);
++                Log("TryAcquireUpdateAsync", $"SaveChangesAsync OK affected={affected}");
++            }
++            catch (Exception ex)
++            {
++                LogEx("TryAcquireUpdateAsync", $"SaveChangesAsync FAILED updateId={updateId}", ex);
++                throw;
++            }
+ 
++            await transaction.CommitAsync(cancellationToken);
++            Log("TryAcquireUpdateAsync", $"DONE acquired updateId={updateId}");
+             return true;
+         });
+     }
+@@ -608,6 +758,8 @@ internal sealed class PostgresTelegramLinkRepository(
+         DateTimeOffset processedAt,
+         CancellationToken cancellationToken)
+     {
++        Log("MarkUpdateProcessedAsync", $"START updateId={updateId}");
++
+         return StorageAsync(async () =>
+         {
+             await using var transaction =
+@@ -616,21 +768,21 @@ internal sealed class PostgresTelegramLinkRepository(
+             await AcquireLockAsync($"update:{updateId}", cancellationToken);
+ 
+             var update = await db.TelegramProcessedUpdates
+-                .FirstOrDefaultAsync(
+-                    x => x.UpdateId == updateId,
+-                    cancellationToken);
++                .FirstOrDefaultAsync(x => x.UpdateId == updateId, cancellationToken);
+ 
+             if (update is null)
+             {
++                Log("MarkUpdateProcessedAsync", $"update NOT FOUND updateId={updateId}");
+                 throw new InvalidOperationException(
+                     "Telegram update reservation was not found.");
+             }
+ 
+             update.MarkProcessed(processedAt);
+ 
+-            await db.SaveChangesAsync(cancellationToken);
++            var affected = await db.SaveChangesAsync(cancellationToken);
+             await transaction.CommitAsync(cancellationToken);
+ 
++            Log("MarkUpdateProcessedAsync", $"DONE updateId={updateId} affected={affected}");
+             return true;
+         });
+     }
+@@ -671,9 +823,13 @@ internal sealed class PostgresTelegramLinkRepository(
+         {
+             var lockId = BinaryPrimitives.ReadInt64BigEndian(hash);
+ 
++            Log("AcquireLockAsync", $"pg_advisory_xact_lock key={key} lockId={lockId}");
++
+             await db.Database.ExecuteSqlInterpolatedAsync(
+                 $"SELECT pg_advisory_xact_lock({lockId})",
+                 cancellationToken);
++
++            Log("AcquireLockAsync", $"lock acquired key={key}");
+         }
+         finally
+         {
+@@ -685,6 +841,7 @@ internal sealed class PostgresTelegramLinkRepository(
+     {
+         if (string.IsNullOrWhiteSpace(db.Database.GetConnectionString()))
+         {
++            Log("StorageAsync", "connectionString is empty -> storage_not_configured");
+             throw new ApplicationFailureException(
+                 FailureKind.Unavailable,
+                 "telegram.storage_not_configured",
+@@ -704,10 +861,49 @@ internal sealed class PostgresTelegramLinkRepository(
+             DbUpdateException or
+             TimeoutException)
+         {
++            LogEx("StorageAsync", "wrapping DB exception -> storage_unavailable", exception);
+             throw new ApplicationFailureException(
+                 FailureKind.Unavailable,
+                 "telegram.storage_unavailable",
+                 "Telegram storage is temporarily unavailable.");
+         }
+     }
+-}
++
++    public async Task DeleteLinkTokensAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        var conn = db.Database.GetDbConnection();
++        Log("DeleteLinkTokensAsync",
++            $"START userId={userId} host={conn.DataSource} db={conn.Database}");
++
++        try
++        {
++            var affected = await db.TelegramLinkTokens
++                .Where(x => x.UserId == userId)
++                .ExecuteDeleteAsync(cancellationToken);
++
++            Log("DeleteLinkTokensAsync", $"OK deleted={affected} userId={userId}");
++        }
++        catch (Exception ex)
++        {
++            LogEx("DeleteLinkTokensAsync", $"FAILED userId={userId}", ex);
++            throw;
++        }
++    }
++
++    public Task<Guid?> FindUserIdByPhoneAsync(
++        string phoneNumber,
++        CancellationToken cancellationToken)
++    {
++        if (string.IsNullOrWhiteSpace(phoneNumber))
++            throw new ArgumentException("Phone number cannot be empty.", nameof(phoneNumber));
++
++        Log("FindUserIdByPhoneAsync", $"START phone={phoneNumber}");
++
++        return StorageAsync(() =>
++            db.TelegramLinks
++                .AsNoTracking()
++                .Where(x => x.PhoneNumber == phoneNumber)
++                .Select(x => (Guid?)x.UserId)
++                .SingleOrDefaultAsync(cancellationToken));
++    }
++}
+\ No newline at end of file

@@ -31,4 +31,8 @@ public interface ITelegramPasswordRecoveryRepository
         string codeHash,
         DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    Task<bool> VerifyRecoveryAsync(
+        Guid userId, string codeHash,
+        DateTimeOffset now, CancellationToken cancellationToken);
 }

@@ -9,6 +9,7 @@ public sealed partial class BankingDbContext
     public DbSet<KycVerification> KycVerifications => Set<KycVerification>();
     public DbSet<KycReviewEvent> KycReviewEvents => Set<KycReviewEvent>();
     public DbSet<KycWebhookReceipt> KycWebhookReceipts => Set<KycWebhookReceipt>();
+    public DbSet<KycPersonalDetails> KycPersonalDetails => Set<KycPersonalDetails>();
 
     private static void ConfigureKyc(ModelBuilder model)
     {
@@ -55,5 +56,16 @@ public sealed partial class BankingDbContext
         receipt.HasKey(r => r.Digest);
         receipt.Property(r => r.Digest).HasMaxLength(64);
         receipt.HasIndex(r => new { r.OwnerId, r.ReceivedAt });
+
+        var details = model.Entity<KycPersonalDetails>();
+        details.ToTable("personal_details", "kyc");
+        details.HasKey(d => d.Id);
+        details.Property(d => d.Id).ValueGeneratedNever();
+        details.HasIndex(d => d.OwnerId).IsUnique();
+        details.Property(d => d.FullName).HasMaxLength(100);
+        details.Property(d => d.TaxNumber).HasMaxLength(10);
+        details.Property(d => d.DocumentType).HasMaxLength(16);
+        details.Property(d => d.DocumentNumber).HasMaxLength(32);
+        details.Property(d => d.IssuingAuthority).HasMaxLength(200);
     }
 }
