@@ -96,6 +96,27 @@ public sealed class AuthController(
             message = "If the phone number is linked, a recovery code will be sent."
         });
     }
+    
+    [AllowAnonymous, HttpPost("telegram-recovery/verify")]
+    public async Task<AuthSession> VerifyTelegramRecovery(
+        TelegramRecoveryVerifyRequest request,
+        CancellationToken cancellationToken)
+    {
+        var session = await telegramRecovery.VerifyAndCreateSessionAsync(
+            request.PhoneNumber,
+            request.Code,
+            cancellationToken);
+
+        if (session is null)
+        {
+            throw new ApplicationFailureException(
+                FailureKind.InvalidRequest,
+                "auth.invalid_code",
+                "The recovery code is invalid or expired.");
+        }
+
+        return session;
+    }
 
     [AllowAnonymous, HttpPost("telegram-recovery/reset")]
     public async Task<IActionResult> ResetTelegramPassword(
@@ -118,7 +139,7 @@ public sealed class AuthController(
 
         return NoContent();
     }
-
+    
     [Authorize(Policy = KycPolicies.Onboarding)]
     [HttpPut("password")]
     public async Task<IActionResult> ChangePassword(
@@ -150,6 +171,12 @@ public sealed class AuthController(
 
         return NoContent();
     }
+
+    [AllowAnonymous, HttpPost("register-pending")]
+    public Task<AuthSession> RegisterPending(RegisterPendingRequest request, CancellationToken cancellationToken) =>
+        authentication.RegisterPendingAsync(
+            request.Email, request.Password, request.DisplayName, request.FullName,
+            request.DateOfBirth, request.Phone, request.TaxNumber, cancellationToken);
 }
 
 public sealed record RegisterRequest(
@@ -183,7 +210,20 @@ public sealed record PasswordRequest(
 public sealed record TelegramRecoveryRequest(
     [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber);
 
+public sealed record TelegramRecoveryVerifyRequest(
+    [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber,
+    [Required, StringLength(6, MinimumLength = 6)] string Code);
+
 public sealed record TelegramPasswordResetRequest(
     [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber,
     [Required, StringLength(6, MinimumLength = 6)] string Code,
     [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
+
+public sealed record RegisterPendingRequest(
+    [Required, StringLength(254)] string Email,
+    [Required, StringLength(128, MinimumLength = 12)] string Password,
+    [Required, StringLength(100)] string DisplayName,
+    [Required, StringLength(100, MinimumLength = 2)] string FullName,
+    [Required] DateOnly DateOfBirth,
+    [StringLength(32)] string? Phone = null,
+    [Required, StringLength(10, MinimumLength = 10)] string TaxNumber = null!);

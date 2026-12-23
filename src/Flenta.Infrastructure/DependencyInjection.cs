@@ -128,6 +128,8 @@ public static class DependencyInjection
             var settings = provider.GetRequiredService<IOptions<BankingOptions>>().Value;
             return new SandboxFeePolicy(settings.IbanFeeRate, Money.FromMinorUnits(settings.MinimumIbanFeeMinorUnits));
         });
+        services.AddHttpClient<SupabaseAdminDirectory>();        
+        services.AddSingleton<ISupabasePasswordReset>(sp => sp.GetRequiredService<SupabaseAdminDirectory>());
         return services;
     }
 }

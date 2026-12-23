@@ -78,6 +78,29 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
 
     public Task LogoutAsync(string accessToken, CancellationToken cancellationToken) => identityProvider.LogoutAsync(accessToken, cancellationToken);
 
+    public async Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName,
+        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken)
+    {
+        var address = EmailAddress.Create(email);
+        ValidatePassword(password);
+        var name = UserProfile.NormalizeDisplayName(displayName);
+        ValidateFullName(fullName);
+        var tax = Rnokpp.Parse(taxNumber).Value;
+        var phone = string.IsNullOrWhiteSpace(contactPhone) ? null : PhoneNumber.Require(contactPhone);
+        var session = await identityProvider.RegisterPendingAsync(address.Value, password, name,
+            fullName.Trim(), dateOfBirth, phone, tax, cancellationToken);
+        return await RequireActiveAsync(session, cancellationToken);
+    }
+
+    private static void ValidateFullName(string? value)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length is < 2 or > 100
+            || trimmed.Any(char.IsControl)
+            || !Regex.IsMatch(trimmed, @"\A\p{L}+(?:[ '-]\p{L}+)*\z", RegexOptions.CultureInvariant))
+            throw new DomainValidationException("profile.invalid_full_name", "Full name must contain 2–100 letters.");
+    }
+
     internal static void ValidatePassword(string? password)
     {
         if (password is null || password.Length is < 12 or > 128)

@@ -3,7 +3,7 @@ using Flenta.Application.Features.Auth;
 
 namespace Flenta.Infrastructure.Authentication;
 
-internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIdentityProvider
+internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client, SupabaseAdminDirectory admin) : IIdentityProvider
 {
     public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null)
     {
@@ -26,7 +26,7 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
     public async Task<AuthSession> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken cancellationToken) =>
         SupabaseAuthClient.ReadSession(await client.SendAsync(HttpMethod.Post, "token?grant_type=pkce", new { auth_code = code, code_verifier = codeVerifier }, null, cancellationToken));
 
-        public async Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken)
+    public async Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken)
     {
         await client.SendAsync(HttpMethod.Post, "recover", new { email }, null, cancellationToken);
     }
@@ -43,5 +43,17 @@ internal sealed class SupabaseIdentityProvider(SupabaseAuthClient client) : IIde
     public async Task LogoutAsync(string accessToken, CancellationToken cancellationToken)
     {
         await client.SendAsync(HttpMethod.Post, "logout?scope=local", null, accessToken, cancellationToken);
+    }
+
+    public async Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName,
+        string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await admin.CreateUserAsync(email, password, displayName, fullName, dateOfBirth, contactPhone, taxNumber, cancellationToken);
+        }
+        catch (EmailAlreadyExistsException) { }
+
+        return await LoginAsync(email, password, cancellationToken);
     }
 }

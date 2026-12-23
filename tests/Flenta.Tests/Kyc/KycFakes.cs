@@ -12,6 +12,8 @@ internal sealed class KycMemoryStore : IKycRepository, IKycUnitOfWork
     public List<KycReviewEvent> Reviews { get; } = [];
     public List<KycWebhookReceipt> Receipts { get; } = [];
     private readonly SemaphoreSlim gate = new(1, 1);
+    public List<KycPersonalDetails> PersonalDetails { get; } = [];
+
     public KycVerification? Latest(Guid owner, string provider = "Didit") => Verifications.Where(v => v.OwnerId == owner && v.ProviderName == provider).MaxBy(v => v.AttemptNumber);
     public Task<KycVerification?> GetAsync(Guid ownerId, string provider, bool tracked, CancellationToken ct) => Task.FromResult(Latest(ownerId, provider));
     public Task<KycVerification?> FindSessionAsync(string provider, string sessionId, CancellationToken ct) => Task.FromResult(Verifications.SingleOrDefault(v => v.ProviderName == provider && v.ProviderSessionId == sessionId));
@@ -24,6 +26,10 @@ internal sealed class KycMemoryStore : IKycRepository, IKycUnitOfWork
     public void Add(KycWebhookReceipt value) => Receipts.Add(value);
     public async Task<T> ExecuteAsync<T>(Guid ownerId, Func<CancellationToken, Task<T>> action, CancellationToken ct)
     { await gate.WaitAsync(ct); try { return await action(ct); } finally { gate.Release(); } }
+    public Task<KycPersonalDetails?> GetPersonalDetailsAsync(Guid ownerId, CancellationToken cancellationToken)
+        => Task.FromResult(PersonalDetails.Where(p => p.OwnerId == ownerId).OrderByDescending(p => p.UpdatedAt).FirstOrDefault());
+
+    public void Add(KycPersonalDetails details) => PersonalDetails.Add(details);
 }
 
 internal sealed class KycTestProvider : IKycProvider

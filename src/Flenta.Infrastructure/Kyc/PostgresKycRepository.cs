@@ -42,6 +42,9 @@ internal sealed class PostgresKycRepository(BankingDbContext db) : IKycRepositor
     });
     public Task<KycIdentitySnapshot?> LatestIdentityAsync(Guid verificationId, CancellationToken ct) => StorageAsync(() =>
         db.IdentitySnapshots.AsNoTracking().Where(s => s.VerificationId == verificationId).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).FirstOrDefaultAsync(ct));
+    public Task<KycPersonalDetails?> GetPersonalDetailsAsync(Guid ownerId, CancellationToken ct) => StorageAsync(() =>
+        db.KycPersonalDetails.SingleOrDefaultAsync(d => d.OwnerId == ownerId, ct));
+    public void Add(KycPersonalDetails details) => db.KycPersonalDetails.Add(details);
     public void Add(KycIdentitySnapshot snapshot) => db.IdentitySnapshots.Add(snapshot);
     public void Add(KycVerification verification) => db.KycVerifications.Add(verification);
     public void Add(KycReviewEvent reviewEvent) => db.KycReviewEvents.Add(reviewEvent);

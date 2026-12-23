@@ -79,4 +79,10 @@ public interface ITelegramLinkRepository
         long updateId,
         DateTimeOffset processedAt,
         CancellationToken cancellationToken);
+
+    Task DeleteLinkTokensAsync(Guid userId, CancellationToken ct);
+   
+    Task<Guid?> FindUserIdByPhoneAsync(
+        string phoneNumber,
+        CancellationToken cancellationToken);
 }

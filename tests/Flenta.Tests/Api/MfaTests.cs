@@ -77,6 +77,7 @@ public sealed class MfaTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var token = request.Headers.Authorization?.Parameter;
+            Console.WriteLine($"MOCK: token='{token}'");
             if (token != Token("aal1") && token != Token("aal2")) return new(HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error_code = "invalid_jwt" }) };
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/user")) return new(HttpStatusCode.OK) { Content = JsonContent.Create(Profile(Corrupt ? "invalid" : null)) };

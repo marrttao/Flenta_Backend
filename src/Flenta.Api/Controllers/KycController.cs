@@ -39,4 +39,7 @@ public sealed class KycController(KycService kyc, IKycWebhookAuthenticator authe
         if (notification is not null) await kyc.ReceiveWebhookAsync(notification, ct);
         return Ok();
     }
+    [HttpPost("personal-details")]
+    public Task<KycPersonalDetailsResponse> SavePersonalDetails(SavePersonalDetailsRequest request, CancellationToken ct) =>
+        kyc.SavePersonalDetailsAsync(request, ct);
 }
