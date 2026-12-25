@@ -11,13 +11,31 @@ using Flenta.Domain.ValueObjects;
 
 namespace Flenta.Application.Features.Transactions;
 
-public sealed record TransactionResponse(Guid Id, string Kind, string Status, Guid? SourceAccountId, Guid? DestinationAccountId,
-    string? DestinationIban, decimal Amount, decimal Fee, string Currency, DateTimeOffset CreatedAt, DateTimeOffset? FinishedAt, string? FailureCode, string? DestinationCurrency = null, decimal? ReceivedAmount = null,
-    decimal? ExchangeRate = null, DateOnly? RateDate = null, decimal Cashback = 0, decimal Saved = 0, Guid? GoalId = null, string? SavingsSkipReason = null, string? Memo = null);
 public sealed record TransferQuote(decimal Amount, decimal Fee, decimal Total, string Currency, bool SufficientFunds);
+public sealed record TransactionResponse(Guid Id, string Kind, string Status, Guid? SourceAccountId, Guid? DestinationAccountId,
+    string? DestinationIban, decimal Amount, decimal Fee, string Currency, DateTimeOffset CreatedAt, DateTimeOffset? FinishedAt, string? FailureCode,
+    string? DestinationCurrency = null, decimal? ReceivedAmount = null, decimal? ExchangeRate = null, DateOnly? RateDate = null,
+    decimal Cashback = 0, decimal Saved = 0, Guid? GoalId = null, string? SavingsSkipReason = null, string? Memo = null,
+    string? Category = null, string? Merchant = null, string? Reference = null, Guid? CardId = null, string? CardLast4 = null,
+    string? Direction = null, string? AccountIban = null);
 
 public sealed class TransactionService(IBankingRepository repository, IBankingUnitOfWork unitOfWork, ICurrentUser user, IClock clock, IFeePolicy fees)
 {
+    private static string DefaultCategory(TransactionKind kind) => kind switch
+    {
+        TransactionKind.TopUp => "Salary",
+        TransactionKind.InternalTransfer or TransactionKind.IbanTransfer or TransactionKind.CardTransfer => "Transfer",
+        TransactionKind.MobileTopUp => "Bills",
+        TransactionKind.SavingsDeposit or TransactionKind.SavingsWithdrawal => "Other",
+        TransactionKind.Exchange => "Other",
+        TransactionKind.AdminAdjustment => "Other",
+        TransactionKind.Compensation => "Other",
+        TransactionKind.CashWithdrawal => "Other",
+        TransactionKind.LoanRepayment => "Bills",
+        TransactionKind.Purchase => "Other",
+        _ => "Other",
+    };
+
     public static readonly Guid ClearingAccountId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     public static readonly Guid FeeAccountId = Guid.Parse("00000000-0000-0000-0000-000000000002");
 
@@ -69,6 +87,10 @@ public sealed class TransactionService(IBankingRepository repository, IBankingUn
             var locked = (await repository.LockAccountsAsync(ids, ct)).ToDictionary(a => a.Id);
             var storedTargetId = targetId is not null && locked.TryGetValue(targetId.Value, out var candidate) && candidate.Kind == AccountKind.Customer ? targetId : null;
             var operation = new BankTransaction(user.Profile.Id, key, fingerprint, kind, sourceId, storedTargetId, iban, amount, fee, clock.UtcNow, customer.CurrencyCode);
+            operation.DescribeMetadata(DefaultCategory(kind), null, null);
+            var category = DefaultCategory(kind);
+            var merchant = kind == TransactionKind.TopUp ? "Salary" : null;
+            operation.DescribeMetadata(category, merchant, null);
             operation.DescribeMemo(normalizedMemo);
             repository.Add(operation);
 
@@ -119,5 +141,6 @@ public sealed class TransactionService(IBankingRepository repository, IBankingUn
         operation.Kind == TransactionKind.TopUp ? null : operation.SourceAccountId, operation.DestinationAccountId, operation.DestinationIban,
         operation.AmountMinorUnits / 100m, operation.FeeMinorUnits / 100m, operation.CurrencyCode, operation.CreatedAt, operation.FinishedAt, operation.FailureCode,
         operation.DestinationCurrency, operation.ReceivedMinorUnits / 100m, operation.ExchangeRate, operation.RateDate,
-        operation.CashbackMinorUnits / 100m, operation.SavedMinorUnits / 100m, operation.GoalId, operation.SavingsSkipReason, operation.Memo);
+        operation.CashbackMinorUnits / 100m, operation.SavedMinorUnits / 100m, operation.GoalId, operation.SavingsSkipReason, operation.Memo,
+        operation.Category, operation.Merchant, operation.Reference, operation.CardId);
 }

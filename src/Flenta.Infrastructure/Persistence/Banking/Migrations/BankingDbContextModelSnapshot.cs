@@ -218,8 +218,15 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                     b.Property<long>("AmountMinorUnits")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("CardId")
+                        .HasColumnType("uuid");
+
                     b.Property<long>("CashbackMinorUnits")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -274,11 +281,19 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                         .HasMaxLength(280)
                         .HasColumnType("character varying(280)");
 
+                    b.Property<string>("Merchant")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<DateOnly?>("RateDate")
                         .HasColumnType("date");
 
                     b.Property<long?>("ReceivedMinorUnits")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<string>("RequestFingerprint")
                         .IsRequired()
@@ -303,6 +318,8 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DestinationAccountId");
+
+                    b.HasIndex("Reference");
 
                     b.HasIndex("SourceAccountId");
 
@@ -984,6 +1001,10 @@ namespace Flenta.Infrastructure.Persistence.Banking.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
+
+                    b.Property<string>("PinHash")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("ProtectedData")
                         .IsRequired()

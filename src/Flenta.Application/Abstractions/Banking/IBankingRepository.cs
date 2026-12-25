@@ -17,6 +17,7 @@ public interface IBankingRepository
     void Add(VirtualCard card);
     void Add(BankTransaction transaction);
     void AddEntries(IEnumerable<LedgerEntry> entries);
+    Task<DateTimeOffset?> EarliestTransactionAsync(Guid owner, CancellationToken cancellationToken);
 }
 
 public interface IBankingUnitOfWork

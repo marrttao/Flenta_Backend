@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Flenta.Domain.Exceptions;
 using Flenta.Domain.ValueObjects;
 
@@ -24,6 +25,38 @@ public sealed class BankTransaction : Entity
         FeeMinorUnits = fee.MinorUnits;
         CreatedAt = now;
         CurrencyCode = Currency.Parse(currency);
+        Reference = $"FL-{now.UtcDateTime:yyyyMMdd}-{RandomNumberGenerator.GetInt32(1000, 10000)}";
+    }
+
+    public string? Category { get; private set; }
+    public string? Merchant { get; private set; }
+    public string? Reference { get; private set; }
+    public Guid? CardId { get; private set; }
+
+    public void DescribeMetadata(string? category, string? merchant, Guid? cardId)
+    {
+        EnsurePending();
+        Category = NormalizeCategory(category);
+        Merchant = NormalizeMerchant(merchant);
+        CardId = cardId;
+    }
+
+    private static string? NormalizeCategory(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (text.Length > 32 || text.Any(char.IsControl))
+            throw new DomainValidationException("transaction.invalid_category", "Category must be up to 32 characters.");
+        return text;
+    }
+
+    private static string? NormalizeMerchant(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (text.Length > 120 || text.Any(char.IsControl))
+            throw new DomainValidationException("transaction.invalid_merchant", "Merchant must be up to 120 characters.");
+        return text;
     }
 
     public Guid InitiatorId { get; private set; }

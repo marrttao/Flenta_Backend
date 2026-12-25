@@ -38,6 +38,24 @@ public sealed class CardsController(CardService cards) : ControllerBase
     [HttpPost("{id:guid}/requisites")]
     [EnableRateLimiting("auth")]
     public Task<CardSecretsResponse> Requisites(Guid id, ConfirmCardRequest request, CancellationToken cancellationToken) => cards.RevealAsync(id, request.Password, cancellationToken);
+
+    [HttpPost("{id:guid}/pin")]
+    [EnableRateLimiting("auth")]
+    public Task<CardResponse> SetPin(Guid id, CardPinRequest request, CancellationToken cancellationToken) =>
+        cards.SetPinAsync(id, request.Pin, cancellationToken);
+
+    [HttpPut("{id:guid}/pin")]
+    [EnableRateLimiting("auth")]
+    public Task<CardResponse> ChangePin(Guid id, ChangeCardPinRequest request, CancellationToken cancellationToken) =>
+        cards.ChangePinAsync(id, request.CurrentPin, request.NewPin, cancellationToken);
+
+    [HttpPost("{id:guid}/pin/verify")]
+    [EnableRateLimiting("auth")]
+    public Task<bool> VerifyPin(Guid id, CardPinRequest request, CancellationToken cancellationToken) =>
+        cards.VerifyPinAsync(id, request.Pin, cancellationToken);
+
+    public sealed record CardPinRequest([Required, StringLength(4, MinimumLength = 4)] string Pin);
+    public sealed record ChangeCardPinRequest([Required, StringLength(4, MinimumLength = 4)] string CurrentPin, [Required, StringLength(4, MinimumLength = 4)] string NewPin);
 }
 
 public sealed record CreateCardRequest(Guid AccountId);

@@ -7,11 +7,12 @@ using Flenta.Domain.Exceptions;
 
 namespace Flenta.Application.Features.Cards;
 
-public sealed record CardResponse(Guid Id, Guid AccountId, string MaskedNumber, string Status, int ExpiryMonth, int ExpiryYear, bool Sandbox, DateTimeOffset? LastSecretsViewedAt, bool OnlinePayments = true, bool ContactlessPayments = true, bool CashWithdrawals = true, decimal MonthlyLimit = 10000000000m, bool AdminFrozen = false);
+public sealed record CardResponse(Guid Id, Guid AccountId, string MaskedNumber, string Status, int ExpiryMonth, int ExpiryYear, bool Sandbox, DateTimeOffset? LastSecretsViewedAt, bool OnlinePayments = true, bool ContactlessPayments = true, bool CashWithdrawals = true, decimal MonthlyLimit = 10000000000m, bool AdminFrozen = false, bool HasPin = false);
 public sealed record CardSecretsResponse(string Number, string Cvv, int ExpiryMonth, int ExpiryYear, bool Sandbox);
 
 public sealed class CardService(IBankingRepository repository, IBankingUnitOfWork unitOfWork, ICurrentUser user,
-    IClock clock, ICardVault vault, IIdentityProvider identityProvider, Flenta.Application.Abstractions.Admin.IAdminWorkflowRepository controls)
+    IClock clock, ICardVault vault, IIdentityProvider identityProvider, Flenta.Application.Abstractions.Admin.IAdminWorkflowRepository controls,
+    IPinHasher pinHasher)
 {
     public async Task<IReadOnlyList<CardResponse>> ListAsync(CancellationToken cancellationToken) =>
         (await repository.CardsAsync(user.Profile.Id, cancellationToken)).Select(ToResponse).ToArray();
@@ -83,5 +84,47 @@ public sealed class CardService(IBankingRepository repository, IBankingUnitOfWor
         }, cancellationToken);
     }
 
-    public static CardResponse ToResponse(VirtualCard card) => new(card.Id, card.AccountId, card.MaskedNumber, card.Status.ToString(), card.ExpiryMonth, card.ExpiryYear, true, card.LastSecretsViewedAt, card.OnlinePayments, card.ContactlessPayments, card.CashWithdrawals, card.MonthlyLimitMinorUnits / 100m, card.AdminFrozen || card.IndividuallyFrozen);
+    public static CardResponse ToResponse(VirtualCard card) => new(card.Id, card.AccountId, card.MaskedNumber, card.Status.ToString(), card.ExpiryMonth, card.ExpiryYear, true, card.LastSecretsViewedAt, card.OnlinePayments, card.ContactlessPayments, card.CashWithdrawals, card.MonthlyLimitMinorUnits / 100m, card.AdminFrozen || card.IndividuallyFrozen, card.HasPin);
+
+    public Task<CardResponse> SetPinAsync(Guid id, string pin, CancellationToken cancellationToken)
+    {
+        ValidatePin(pin);
+        return unitOfWork.ExecuteAsync(user.Profile.Id, Guid.NewGuid(), async ct =>
+        {
+            var card = await repository.OwnedCardAsync(user.Profile.Id, id, true, ct) ?? throw AccountService.Missing();
+            card.SetPin(pinHasher.Hash(pin));
+            return ToResponse(card);
+        }, cancellationToken);
+    }
+
+    public Task<CardResponse> ChangePinAsync(Guid id, string currentPin, string newPin, CancellationToken cancellationToken)
+    {
+        ValidatePin(currentPin);
+        ValidatePin(newPin);
+        if (currentPin == newPin)
+            throw new DomainValidationException("card.pin_unchanged", "The new PIN must be different from the current one.");
+        return unitOfWork.ExecuteAsync(user.Profile.Id, Guid.NewGuid(), async ct =>
+        {
+            var card = await repository.OwnedCardAsync(user.Profile.Id, id, true, ct) ?? throw AccountService.Missing();
+            if (!card.HasPin) throw new DomainValidationException("card.pin_not_set", "The card has no PIN yet.");
+            if (card.Status == CardStatus.Blocked) throw new DomainValidationException("card.unavailable", "The card is blocked.");
+            if (!pinHasher.Verify(currentPin, card.PinHash!))
+                throw new ApplicationFailureException(FailureKind.Forbidden, "card.pin_invalid", "The current PIN is incorrect.");
+            card.ChangePin(pinHasher.Hash(newPin));
+            return ToResponse(card);
+        }, cancellationToken);
+    }
+
+    public async Task<bool> VerifyPinAsync(Guid id, string pin, CancellationToken cancellationToken)
+    {
+        ValidatePin(pin);
+        var card = await repository.OwnedCardAsync(user.Profile.Id, id, false, cancellationToken) ?? throw AccountService.Missing();
+        return card.HasPin && pinHasher.Verify(pin, card.PinHash!);
+    }
+
+    private static void ValidatePin(string pin)
+    {
+        if (string.IsNullOrEmpty(pin) || pin.Length != 4 || pin.Any(c => !char.IsAsciiDigit(c)))
+            throw new DomainValidationException("card.pin_format", "PIN must be exactly 4 digits.");
+    }
 }

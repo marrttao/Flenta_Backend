@@ -93,5 +93,6 @@ public sealed class CardRequisitesTests
         public void Add(VirtualCard card) => throw new NotSupportedException();
         public void Add(BankTransaction transaction) => throw new NotSupportedException();
         public void AddEntries(IEnumerable<LedgerEntry> entries) => throw new NotSupportedException();
+        public Task<DateTimeOffset?> EarliestTransactionAsync(Guid owner, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

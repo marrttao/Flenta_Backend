@@ -115,8 +115,8 @@ public sealed partial class PostgresApiTests
         var retry = await Operation(alice, "/api/payments/card-transfers", body, key);
         Assert.Equal(first.Id, retry.Id); Assert.Equal("Completed", first.Status); Assert.Equal("Lunch", first.Memo);
         Assert.Equal(12.34m, await Balance(bob, b.Id)); Assert.Equal(87.66m, await Balance(alice, a.Id));
-        Assert.Equal(12.34m, (await CurrentAnalytics(alice)).Expenses);
-        Assert.Equal(12.34m, (await CurrentAnalytics(bob)).Income);
+        Assert.Equal(12.34m, (await CurrentAnalytics(alice)).Spending.Total);
+        Assert.Equal(12.34m, (await CurrentAnalytics(bob)).Income.Total);
         await using var db = Context(); Assert.DoesNotContain(secrets.Number, (await db.Transactions.SingleAsync(t => t.Id == first.Id)).RequestFingerprint);
         Assert.Equal(0, await db.Entries.SumAsync(e => e.AmountMinorUnits));
     }

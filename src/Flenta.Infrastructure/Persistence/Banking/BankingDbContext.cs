@@ -102,6 +102,8 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
         card.Property(c => c.ContactlessPayments).HasDefaultValue(true);
         card.Property(c => c.CashWithdrawals).HasDefaultValue(true);
         card.Property(c => c.MonthlyLimitMinorUnits).HasDefaultValue(Money.MaximumMinorUnits);
+        card.Property(c => c.PinHash).HasMaxLength(200);
+        card.Ignore(c => c.HasPin);
         card.HasIndex(c => c.Fingerprint).IsUnique();
         card.HasOne<BankAccount>().WithMany().HasForeignKey(c => c.AccountId).OnDelete(DeleteBehavior.Restrict);
 
@@ -111,6 +113,9 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
             table.HasCheckConstraint("ck_transaction_amount", "\"AmountMinorUnits\" > 0 AND \"FeeMinorUnits\" >= 0");
             table.HasCheckConstraint("ck_transaction_status", "\"Status\" IN ('Pending', 'Completed', 'Rejected')");
         });
+        transaction.Property(t => t.Category).HasMaxLength(32);
+        transaction.Property(t => t.Merchant).HasMaxLength(120);
+        transaction.Property(t => t.Reference).HasMaxLength(32);
         transaction.Property(t => t.CurrencyCode).HasMaxLength(3).HasDefaultValue("UAH");
         transaction.Property(t => t.DestinationCurrency).HasMaxLength(3);
         transaction.Property(t => t.ExchangeRate).HasPrecision(28, 12);
@@ -126,6 +131,7 @@ public sealed partial class BankingDbContext(DbContextOptions<BankingDbContext> 
         transaction.HasIndex(t => new { t.InitiatorId, t.IdempotencyKey }).IsUnique();
         transaction.HasIndex(t => new { t.InitiatorId, t.CreatedAt });
         transaction.HasIndex(t => t.DestinationAccountId);
+        transaction.HasIndex(t => t.Reference);
         transaction.HasOne<BankAccount>().WithMany().HasForeignKey(t => t.SourceAccountId).OnDelete(DeleteBehavior.Restrict);
         transaction.HasOne<BankAccount>().WithMany().HasForeignKey(t => t.DestinationAccountId).OnDelete(DeleteBehavior.Restrict);
 

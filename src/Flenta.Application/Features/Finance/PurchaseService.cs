@@ -13,6 +13,7 @@ public sealed record CashbackResponse(decimal Percentage, IReadOnlyList<Transact
 public sealed class PurchaseService(IFinanceRepository finance, IBankingRepository bank, IBankingUnitOfWork unitOfWork, ICurrentUser user, IClock clock)
 {
     public const decimal CashbackPercentage = 1m;
+
     public async Task<CashbackResponse> CashbackAsync(int offset, int limit, CancellationToken ct)
     {
         if (offset is < 0 or > 10000 || limit is < 1 or > 200)
@@ -20,11 +21,14 @@ public sealed class PurchaseService(IFinanceRepository finance, IBankingReposito
         return new CashbackResponse(CashbackPercentage, (await finance.CashbackAsync(user.Profile.Id, offset, limit, ct)).Select(TransactionService.ToResponse).ToArray());
     }
 
-    public Task<TransactionResponse> PayAsync(Guid cardId, decimal value, Guid key, CancellationToken ct, string channel = "Online")
+    public Task<TransactionResponse> PayAsync(Guid cardId, decimal value, Guid key, CancellationToken ct,
+        string channel = "Online", string? category = null, string? merchant = null)
     {
         FinanceOperation.RequireKey(key);
         var amount = Money.FromDecimal(value); amount.RequirePositive();
-        var fingerprint = FinanceOperation.Fingerprint($"Purchase|{cardId:N}|{amount.MinorUnits}|{channel}");
+        var normalizedCategory = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
+        var normalizedMerchant = string.IsNullOrWhiteSpace(merchant) ? null : merchant.Trim();
+        var fingerprint = FinanceOperation.Fingerprint($"Purchase|{cardId:N}|{amount.MinorUnits}|{channel}|{normalizedCategory}|{normalizedMerchant}");
         return unitOfWork.ExecuteAsync(user.Profile.Id, key, async token =>
         {
             var existing = await FinanceOperation.ExistingAsync(bank, user.Profile.Id, key, fingerprint, token);
@@ -38,6 +42,7 @@ public sealed class PurchaseService(IFinanceRepository finance, IBankingReposito
             source = accounts[source.Id];
             var operation = new BankTransaction(user.Profile.Id, key, fingerprint, channel == "CashWithdrawal" ? TransactionKind.CashWithdrawal : TransactionKind.Purchase, source.Id,
                 SystemAccounts.Merchant(source.CurrencyCode), null, amount, Money.FromMinorUnits(0), clock.UtcNow, source.CurrencyCode);
+            operation.DescribeMetadata(normalizedCategory ?? "Other", normalizedMerchant, cardId);
             bank.Add(operation);
             try
             {

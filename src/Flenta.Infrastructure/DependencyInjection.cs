@@ -117,6 +117,8 @@ public static class DependencyInjection
         services.AddScoped<Flenta.Application.Abstractions.Desktop.IRecipientRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
         services.AddScoped<Flenta.Application.Abstractions.Desktop.ISupportRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
         services.AddScoped<Flenta.Application.Abstractions.Desktop.INotificationRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
+        services.AddScoped<Flenta.Application.Features.Analytics.AnalyticsService>();
+        services.AddSingleton<IPinHasher, Pbkdf2PinHasher>();
         services.AddScoped<IFinanceRepository>(provider => provider.GetRequiredService<PostgresBankingStore>());
         services.AddHttpClient<IExchangeRateProvider, NbuExchangeRateProvider>(client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddScoped<IBankingRepository>(provider => provider.GetRequiredService<PostgresBankingStore>());
