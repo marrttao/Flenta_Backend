@@ -34,7 +34,6 @@ public static class DependencyInjection
         services.AddScoped<SavingsService>();
         services.AddScoped<PurchaseService>();
         services.AddScoped<ExchangeService>();
-        services.AddScoped<AnalyticsService>();
         services.AddScoped<KycService>();
         services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
         services.AddScoped<KycService>();

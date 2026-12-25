@@ -15,9 +15,10 @@ public sealed class TransactionsController(TransactionService transactions) : Co
 {
     [HttpGet]
     public Task<IReadOnlyList<TransactionResponse>> List(CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int limit = 50,
-        string? q = null, DateOnly? from = null, DateOnly? through = null, string? kind = null, string? status = null) =>
+        string? q = null, DateOnly? from = null, DateOnly? through = null, string? kind = null, string? status = null,
+        string? category = null, string? direction = null, Guid? cardId = null) =>
         transactions.ListAsync(offset, limit, cancellationToken,
-            Flenta.Application.Abstractions.Banking.TransactionFilter.Create(q, from, through, kind, status));
+            Flenta.Application.Abstractions.Banking.TransactionFilter.Create(q, from, through, kind, status, category, direction, cardId));
 
     [HttpGet("{id:guid}")]
     public Task<TransactionResponse> Get(Guid id, CancellationToken cancellationToken) => transactions.GetAsync(id, cancellationToken);

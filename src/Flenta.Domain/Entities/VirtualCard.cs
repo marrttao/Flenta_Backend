@@ -85,4 +85,34 @@ public sealed class VirtualCard : Entity
     {
         if (Status == CardStatus.Closed) throw new DomainValidationException("card.closed", "A closed card cannot be reactivated.");
     }
+
+
+    public string? PinHash { get; private set; }
+    public bool HasPin => !string.IsNullOrEmpty(PinHash);
+
+    public void SetPin(string pinHash)
+    {
+        EnsureNotClosed();
+        if (Status == CardStatus.Blocked)
+            throw new DomainValidationException("card.unavailable", "The card is blocked.");
+        if (HasPin) throw new DomainValidationException("card.pin_already_set", "The card already has a PIN.");
+        if (string.IsNullOrWhiteSpace(pinHash)) throw new DomainValidationException("card.pin_invalid", "PIN is invalid.");
+        PinHash = pinHash;
+    }
+
+    public void ChangePin(string pinHash)
+    {
+        EnsureNotClosed();
+        if (Status == CardStatus.Blocked)
+            throw new DomainValidationException("card.unavailable", "The card is blocked.");
+        if (!HasPin) throw new DomainValidationException("card.pin_not_set", "The card has no PIN yet.");
+        if (string.IsNullOrWhiteSpace(pinHash)) throw new DomainValidationException("card.pin_invalid", "PIN is invalid.");
+        PinHash = pinHash;
+    }
+
+    public bool VerifyPin(string pinHash)
+    {
+        if (!HasPin || string.IsNullOrEmpty(pinHash)) return false;
+        return string.Equals(PinHash, pinHash, StringComparison.Ordinal);
+}
 }
