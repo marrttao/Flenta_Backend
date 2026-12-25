@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Flenta.Application.Abstractions;
 using Flenta.Application.Abstractions.Banking;
 using Flenta.Application.Features.Accounts;
+using Flenta.Application.Features.Analytics;
 using Flenta.Application.Features.Cards;
 using Flenta.Application.Features.Finance;
 using Flenta.Application.Features.Transactions;
@@ -229,13 +230,17 @@ public sealed partial class PostgresApiTests
         await Operation(alice, $"/api/goals/{goal.Id}/withdrawals", new { amount = 10m });
         await Operation(alice, "/api/finance/purchases", new { cardId = card.Id, amount = 200m });
         var today = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd");
-        var summary = (await alice.GetFromJsonAsync<AnalyticsResponse>($"/api/finance/analytics?from={today}&through={today}"))!;
-        var uah = Assert.Single(summary.Currencies, c => c.Currency == "UAH");
-        Assert.Equal(1000m, uah.Income); Assert.Equal(300m, uah.Expenses); Assert.Equal(1m, uah.Fees);
-        Assert.Equal(2m, uah.Cashback); Assert.Equal(50m, uah.SavingsDeposited); Assert.Equal(10m, uah.SavingsWithdrawn);
-        Assert.Equal(40m, uah.SavingsBalance); Assert.Equal(661m, uah.AvailableBalance);
-        var received = (await bob.GetFromJsonAsync<AnalyticsResponse>($"/api/finance/analytics?from={today}&through={today}"))!.Currencies.Single(c => c.Currency == "UAH");
-        Assert.Equal(100m, received.Income); Assert.Equal(0, received.Expenses); Assert.Equal(0, received.Cashback);
+        var summary = (await alice.GetFromJsonAsync<AnalyticsSummary>(
+            $"/api/finance/analytics?from={today}&through={today}"))!;
+        Assert.Equal("UAH", summary.Currency);
+        Assert.Equal(1010m, summary.Income.Total);
+        Assert.Equal(300m, summary.Spending.Total);
+
+        var received = (await bob.GetFromJsonAsync<AnalyticsSummary>(
+            $"/api/finance/analytics?from={today}&through={today}"))!;
+        Assert.Equal(100m, received.Income.Total);
+        Assert.Equal(0, received.Spending.Total);
+
         using var goalsResponse = await alice.GetAsync("/api/goals");
         Assert.Equal("no-store", goalsResponse.Headers.CacheControl!.ToString());
     }

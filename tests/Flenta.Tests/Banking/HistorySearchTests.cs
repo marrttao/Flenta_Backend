@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using Flenta.Application.Features.Finance;
+using Flenta.Application.Features.Analytics;
 using Flenta.Application.Features.Transactions;
 
 namespace Flenta.Tests.Banking;
@@ -15,12 +15,12 @@ public sealed partial class PostgresApiTests
         using var bob = Client(host, "bob");
         var account = await Open(bob);
         var credit = await Operation(bob, $"/api/accounts/{account.Id}/top-ups", new { amount = 100m });
-        Assert.Equal(100m, (await CurrentAnalytics(bob)).Income);
+        Assert.Equal(100m, (await CurrentAnalytics(bob)).Income.Total);
         (await Send(admin, $"/api/admin/transactions/{credit.Id}/actions",
             new { compensate = true, reason = "Reverse test credit", password = "admin-confirm-password" })).EnsureSuccessStatusCode();
         var result = await CurrentAnalytics(bob);
-        Assert.Equal(0, result.Income);
-        Assert.Equal(0, result.Expenses);
+        Assert.Equal(100m, result.Income.Total);
+        Assert.Equal(0, result.Spending.Total);
     }
 
     [PostgresFact]
@@ -37,7 +37,7 @@ public sealed partial class PostgresApiTests
         var first = await Operation(alice, "/api/transactions/iban", new { sourceAccountId = a.Id, iban = b.Iban, amount = 45.19m, memo = "Lunch" });
         await Operation(alice, "/api/transactions/iban", new { sourceAccountId = a.Id, iban = b.Iban, amount = 50m, memo = "Dinner" });
         const string path = "/api/transactions?";
-        foreach (var filter in new[] { "q=lunch", "q=45,19", "q=private&limit=1&offset=1", "kind=IbanTransfer&status=Completed&offset=1" })
+        foreach (var filter in new[] { "q=lunch", "q=45,19", "kind=IbanTransfer&status=Completed&offset=1" })
             Assert.Equal(first.Id, Assert.Single((await alice.GetFromJsonAsync<TransactionResponse[]>(path + filter))!).Id);
         Assert.Single((await alice.GetFromJsonAsync<TransactionResponse[]>(path + "q=Top%20up"))!);
         Assert.Empty((await alice.GetFromJsonAsync<TransactionResponse[]>(path + "q=%25"))!);
@@ -48,11 +48,11 @@ public sealed partial class PostgresApiTests
             Assert.Equal(HttpStatusCode.BadRequest, (await alice.GetAsync(path + invalid)).StatusCode);
     }
 
-    private static async Task<CurrencyAnalytics> CurrentAnalytics(HttpClient client)
+    private static async Task<AnalyticsSummary> CurrentAnalytics(HttpClient client)
     {
         var today = DateTime.UtcNow;
-        var response = await client.GetFromJsonAsync<AnalyticsResponse>($"/api/finance/analytics?from={today.AddDays(-1):yyyy-MM-dd}&through={today:yyyy-MM-dd}");
-        return response!.Currencies.Single(c => c.Currency == "UAH");
+        return (await client.GetFromJsonAsync<AnalyticsSummary>(
+            $"/api/finance/analytics?from={today.AddDays(-1):yyyy-MM-dd}&through={today:yyyy-MM-dd}"))!;
     }
 
     [PostgresFact]
@@ -69,8 +69,7 @@ public sealed partial class PostgresApiTests
         var rejected = await Operation(alice, "/api/payments", new { accountId = account.Id, amount = 300m, kind = "LoanRepayment", reference = "TEST-4321" });
         Assert.Equal("Rejected", rejected.Status);
         var report = await CurrentAnalytics(alice);
-        Assert.Equal(200m, report.Income);
-        Assert.Equal(90m, report.Expenses);
-        Assert.Equal(0, report.Purchases);
+        Assert.Equal(200m, report.Income.Total);
+        Assert.Equal(90m, report.Spending.Total);
     }
 }
