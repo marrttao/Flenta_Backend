@@ -37,7 +37,8 @@ public sealed class AnalyticsService(IBankingRepository repository, IFinanceRepo
 
         // Up to a month is compared with the same dates a month earlier, longer periods with the days right before them.
         var days = end.DayNumber - start.DayNumber + 1;
-        var (previousStart, previousEnd) = start.AddMonths(1) > end
+        var withinMonth = (start.Year == 9999 && start.Month == 12) || start.AddMonths(1) > end;
+        var (previousStart, previousEnd) = withinMonth
             ? (start.AddMonths(-1), end.AddMonths(-1))
             : (start.AddDays(-days), start.AddDays(-1));
 
@@ -62,7 +63,7 @@ public sealed class AnalyticsService(IBankingRepository repository, IFinanceRepo
         var total = current.Values.Sum();
         var before = previous.Values.Sum();
         var categories = current.OrderByDescending(c => c.Value).ThenBy(c => c.Key, StringComparer.Ordinal)
-            .Select(c => new CategoryTotal(c.Key, c.Value, Math.Round(c.Value / total * 100m, 0, MidpointRounding.AwayFromZero))).ToArray();
+            .Select(c => new CategoryTotal(c.Key, c.Value, total == 0 ? 0 : Math.Round(c.Value / total * 100m, 0, MidpointRounding.AwayFromZero))).ToArray();
         var change = before == 0 ? 0 : Math.Round((total - before) / before * 100m, 1, MidpointRounding.AwayFromZero);
         return new AnalyticsBucket(total, categories, before, change);
     }
