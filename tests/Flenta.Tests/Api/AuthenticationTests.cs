@@ -74,7 +74,10 @@ public sealed class AuthenticationTests
         var updated = await update.Content.ReadFromJsonAsync<ProfileResponse>();
         Assert.Equal("New Name", updated?.DisplayName);
         Assert.Equal(ProviderHandler.UserId, updated?.Id);
-        using var password = await client.PutAsJsonAsync("/api/auth/password", new { newPassword = "new-valid-password" });
+        using var unconfirmed = await client.PutAsJsonAsync("/api/auth/password", new { newPassword = "new-valid-password" });
+        Assert.Equal(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
+        Assert.Contains("auth.current_password_required", await unconfirmed.Content.ReadAsStringAsync());
+        using var password = await client.PutAsJsonAsync("/api/auth/password", new { newPassword = "new-valid-password", currentPassword = "a-valid-long-password" });
         Assert.Equal(HttpStatusCode.NoContent, password.StatusCode);
         using var logout = await client.PostAsync("/api/auth/logout", null);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
@@ -412,11 +415,75 @@ public sealed class AuthenticationTests
         Assert.Contains("auth.invalid_code", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task Pending_registration_never_confirms_contacts_and_opens_a_session_only_after_the_emailed_code()
+    {
+        var provider = new ProviderHandler();
+        using var host = CreateHost(provider);
+        using var client = host.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/auth/register-pending", new
+        {
+            email = "test@example.com", password = "a-valid-long-password", displayName = "Test", fullName = "Test Person",
+            dateOfBirth = "1990-01-02", phone = "+380501234567", taxNumber = "3653912301"
+        });
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<RegistrationResult>();
+        Assert.True(result!.RequiresEmailConfirmation);
+        Assert.Null(result.Session);
+        var request = Assert.Single(provider.Requests);
+        Assert.EndsWith("/auth/v1/signup", request.Path);
+        Assert.DoesNotContain("confirm", request.Body);
+        Assert.DoesNotContain("3653912301", request.Body);
+
+        using var resend = await client.PostAsJsonAsync("/api/auth/register-pending/resend", new { email = "test@example.com" });
+        Assert.Equal(HttpStatusCode.Accepted, resend.StatusCode);
+        Assert.EndsWith("/resend", provider.Requests[^1].Path);
+        using var invalid = await client.PostAsJsonAsync("/api/auth/register-pending/verify", new { email = "test@example.com", code = "12345a" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var verified = await client.PostAsJsonAsync("/api/auth/register-pending/verify", new { email = "test@example.com", code = "123456" });
+        Assert.Equal("access-fixture", (await verified.Content.ReadFromJsonAsync<AuthSession>())!.AccessToken);
+        Assert.Contains("\"type\":\"signup\"", provider.Requests[^1].Body);
+    }
+
+    [Fact]
+    public async Task Wrong_current_password_is_not_reported_as_an_expired_session()
+    {
+        var provider = new ProviderHandler { RejectPasswords = true };
+        using var host = CreateHost(provider);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "access-fixture");
+        using var response = await client.PutAsJsonAsync("/api/auth/password", new { newPassword = "new-valid-password", currentPassword = "wrong" });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("auth.invalid_current_password", await response.Content.ReadAsStringAsync());
+        Assert.DoesNotContain(provider.Requests, r => r.Body.Contains("new-valid-password"));
+    }
+
+    [Theory]
+    [InlineData("otp", 1, HttpStatusCode.NoContent)]
+    [InlineData("recovery", 1, HttpStatusCode.NoContent)]
+    [InlineData("otp", 20, HttpStatusCode.BadRequest)]
+    [InlineData("password", 1, HttpStatusCode.BadRequest)]
+    public async Task Only_a_fresh_recovery_session_may_set_a_password_without_the_current_one(string method, int minutes, HttpStatusCode expected)
+    {
+        var claims = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            sub = ProviderHandler.UserId, aal = "aal1",
+            amr = new[] { new { method, timestamp = DateTimeOffset.UtcNow.AddMinutes(-minutes).ToUnixTimeSeconds() } }
+        });
+        using var host = CreateHost(new ProviderHandler());
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            "fixture." + Convert.ToBase64String(claims).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".fixture");
+        using var response = await client.PutAsJsonAsync("/api/auth/password", new { newPassword = "new-valid-password" });
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     private sealed class ProviderHandler : HttpMessageHandler
     {
         public static readonly Guid UserId = Guid.Parse("61b067c6-20e4-48bb-bfa6-bbecedbaeb99");
         public List<(string Path, string Body, string? Token)> Requests { get; } = [];
         public bool Offline { get; init; }
+        public bool RejectPasswords { get; init; }
         public string? ResponseContent { get; init; }
         public string? ResponseBody { get; init; }
         public HttpStatusCode ResponseStatus { get; init; } = HttpStatusCode.OK;
@@ -435,6 +502,7 @@ public sealed class AuthenticationTests
                 Content = new StringContent(ResponseBody, System.Text.Encoding.UTF8, "application/json")
             };
             if (request.Headers.Authorization?.Parameter == "forged-token") return Json(HttpStatusCode.Unauthorized, new { error_code = "bad_jwt" });
+            if (RejectPasswords && path.Contains("token?", StringComparison.Ordinal)) return Json(HttpStatusCode.BadRequest, new { error_code = "invalid_credentials" });
             if (path.Contains("token?", StringComparison.Ordinal)) return Json(HttpStatusCode.OK, new
             {
                 access_token = "access-fixture", refresh_token = "rotated-refresh-fixture", expires_in = 3600, user = User()
@@ -448,7 +516,7 @@ public sealed class AuthenticationTests
                 user = User()
             });
 
-            if (path.Contains("signup?", StringComparison.Ordinal)) return Json(HttpStatusCode.OK, User());
+            if (path.Contains("/signup", StringComparison.Ordinal)) return Json(HttpStatusCode.OK, User());
             if (path.EndsWith("/user", StringComparison.Ordinal))
             {
                 if (request.Method == HttpMethod.Put)

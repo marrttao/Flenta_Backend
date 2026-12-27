@@ -1755,3 +1755,188 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225190034_AddCardPin') THEN
+    ALTER TABLE banking.cards ADD "PinHash" character varying(200);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225190034_AddCardPin') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261225190034_AddCardPin', '10.0.13');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225193228_AddTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ADD "CardId" uuid;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225193228_AddTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ADD "Category" text;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225193228_AddTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ADD "Merchant" text;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225193228_AddTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ADD "Reference" text;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225193228_AddTransactionMetadata') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261225193228_AddTransactionMetadata', '10.0.13');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225200910_FixTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ALTER COLUMN "Reference" TYPE character varying(32);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225200910_FixTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ALTER COLUMN "Merchant" TYPE character varying(120);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225200910_FixTransactionMetadata') THEN
+    ALTER TABLE banking.transactions ALTER COLUMN "Category" TYPE character varying(32);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225200910_FixTransactionMetadata') THEN
+    CREATE INDEX "IX_transactions_Reference" ON banking.transactions ("Reference");
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261225200910_FixTransactionMetadata') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261225200910_FixTransactionMetadata', '10.0.13');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    DO $$ BEGIN
+        IF EXISTS(SELECT 1 FROM kyc.personal_details) THEN
+            RAISE EXCEPTION 'kyc.personal_details contains unencrypted rows. Export or delete them, then run this migration again.';
+        END IF;
+    END $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "DateOfIssue";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "DocumentNumber";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "DocumentType";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "FullName";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "IssuingAuthority";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details DROP COLUMN "TaxNumber";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    ALTER TABLE kyc.personal_details ADD "Ciphertext" character varying(8192) NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    DO $$ DECLARE table_name text; client_role text; BEGIN
+        FOREACH table_name IN ARRAY ARRAY['kyc.personal_details','banking.telegram_links','banking.telegram_link_tokens',
+            'banking.telegram_processed_updates','banking.telegram_password_recoveries'] LOOP
+            EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY',table_name);
+            EXECUTE format('REVOKE ALL ON %s FROM PUBLIC',table_name);
+            FOREACH client_role IN ARRAY ARRAY['anon','authenticated'] LOOP
+                IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=client_role) THEN
+                    EXECUTE format('REVOKE ALL ON %s FROM %I',table_name,client_role);
+                END IF;
+            END LOOP;
+        END LOOP;
+    END $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261226090647_ProtectPersonalData') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261226090647_ProtectPersonalData', '10.0.13');
+    END IF;
+END $EF$;
+COMMIT;
+

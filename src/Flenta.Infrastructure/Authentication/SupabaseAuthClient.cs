@@ -106,7 +106,6 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
 
             string? fullName = null;
             DateOnly? dateOfBirth = null;
-            string? taxNumber = null;
             if (data.ValueKind == JsonValueKind.Object)
             {
                 if (data.TryGetProperty("full_name", out var fn) && fn.ValueKind == JsonValueKind.String
@@ -116,14 +115,12 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
                     && DateOnly.TryParseExact(dob.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out var parsedDob))
                     dateOfBirth = parsedDob;
-                if (data.TryGetProperty("tax_number", out var tn) && tn.ValueKind == JsonValueKind.String
-                    && tn.GetString()?.Trim() is { Length: 10 } taxText && taxText.All(char.IsAsciiDigit))
-                    taxNumber = taxText;
             }
 
+            var assurance = ReadAssurance(validatedToken, id);
             return new UserProfile(id, string.IsNullOrEmpty(email) ? null : EmailAddress.Create(email), displayName, confirmed,
-                isAdmin, mfaEnabled, HasSecondFactor(validatedToken, id), phone, phoneConfirmed, contact,
-                fullName, dateOfBirth, taxNumber);
+                isAdmin, mfaEnabled, assurance.SecondFactor, phone, phoneConfirmed, contact,
+                fullName, dateOfBirth, assurance.OneTimeCodeAt);
         }
         catch (DomainValidationException)
         {
@@ -133,18 +130,29 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
     }
 
     // Only called after Supabase has validated this exact bearer token (or issued it in a trusted response).
-    private static bool HasSecondFactor(string? token, Guid owner)
+    private static (bool SecondFactor, DateTimeOffset? OneTimeCodeAt) ReadAssurance(string? token, Guid owner)
     {
         try
         {
-            var part = token?.Split('.')[1].Replace('-', '+').Replace('_', '/'); if (part is null) return false;
+            var part = token?.Split('.')[1].Replace('-', '+').Replace('_', '/'); if (part is null) return default;
             part = part.PadRight((part.Length + 3) / 4 * 4, '=');
             using var payload = JsonDocument.Parse(Convert.FromBase64String(part));
-            return payload.RootElement.TryGetProperty("sub", out var sub) && Guid.TryParse(sub.GetString(), out var id) && id == owner
-                && payload.RootElement.TryGetProperty("aal", out var aal) && aal.GetString() == "aal2";
+            var root = payload.RootElement;
+            if (!root.TryGetProperty("sub", out var sub) || !Guid.TryParse(sub.GetString(), out var id) || id != owner) return default;
+            var secondFactor = root.TryGetProperty("aal", out var aal) && aal.GetString() == "aal2";
+            DateTimeOffset? code = null;
+            if (root.TryGetProperty("amr", out var methods) && methods.ValueKind == JsonValueKind.Array)
+                foreach (var entry in methods.EnumerateArray())
+                    if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("method", out var method)
+                        && method.GetString() is "otp" or "recovery" or "magiclink"
+                        && entry.TryGetProperty("timestamp", out var time) && time.TryGetInt64(out var seconds)
+                        && seconds is > 0 and < 253402300800 && (code is null || seconds > code.Value.ToUnixTimeSeconds()))
+                        code = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            return (secondFactor, code);
         }
-        catch (Exception e) when (e is FormatException or JsonException or IndexOutOfRangeException or InvalidOperationException) { return false; }
+        catch (Exception e) when (e is FormatException or JsonException or IndexOutOfRangeException or InvalidOperationException) { return default; }
     }
+
     public static AuthSession ReadSession(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object
@@ -160,6 +168,9 @@ internal sealed class SupabaseAuthClient(HttpClient client, IOptions<SupabaseOpt
     private static ApplicationFailureException MapError(HttpStatusCode status, string code) => code switch
     {
         "otp_expired" or "otp_disabled" => new(FailureKind.InvalidRequest, "auth.invalid_code", "Code invalid or expired."),
+        "mfa_verification_failed" or "mfa_challenge_expired" => new(FailureKind.InvalidRequest, "auth.invalid_mfa_code", "Incorrect or expired authenticator code."),
+        "mfa_totp_enroll_not_enabled" or "mfa_totp_verify_not_enabled" => new(FailureKind.Unavailable, "auth.mfa_unavailable", "Authenticator setup is turned off."),
+        "too_many_enrolled_mfa_factors" => new(FailureKind.Conflict, "auth.mfa_limit", "Too many authenticators. Remove an unused one first."),
         "phone_not_confirmed" => new(FailureKind.Forbidden, "auth.phone_not_confirmed", "Confirm your phone first."),
         "phone_exists" => new(FailureKind.Conflict, "auth.registration_failed", "Registration could not be completed."),
         "signup_disabled" => new(FailureKind.InvalidRequest, "auth.registration_disabled", "Registration unavailable."),

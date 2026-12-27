@@ -45,12 +45,12 @@ public sealed class CardsController(CardService cards) : ControllerBase
         cards.SetPinAsync(id, request.Pin, cancellationToken);
 
     [HttpPut("{id:guid}/pin")]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("pin")]
     public Task<CardResponse> ChangePin(Guid id, ChangeCardPinRequest request, CancellationToken cancellationToken) =>
         cards.ChangePinAsync(id, request.CurrentPin, request.NewPin, cancellationToken);
 
     [HttpPost("{id:guid}/pin/verify")]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("pin")]
     public Task<bool> VerifyPin(Guid id, CardPinRequest request, CancellationToken cancellationToken) =>
         cards.VerifyPinAsync(id, request.Pin, cancellationToken);
 

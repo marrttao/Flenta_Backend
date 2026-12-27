@@ -328,8 +328,8 @@ internal sealed class TestIdentity : IIdentityProvider
     public Task SendRecoveryEmailAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<AuthSession> RegisterPendingAsync(
-        string email, string password, string displayName, string fullName,
-        DateOnly dateOfBirth, string? contactPhone, string taxNumber,
-        CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<RegistrationResult> RegisterPendingAsync(string email, string password, string displayName, string fullName,
+        DateOnly dateOfBirth, string? contactPhone, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<AuthSession> VerifyRegistrationCodeAsync(string email, string code, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task ResendRegistrationCodeAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
 }

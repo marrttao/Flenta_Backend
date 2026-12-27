@@ -6,7 +6,7 @@ namespace Flenta.Domain.Entities;
 public sealed class UserProfile : Entity
 {
     public UserProfile(Guid id, EmailAddress? email, string displayName, bool emailConfirmed, bool isAdmin = false, bool mfaEnabled = false, bool mfaVerified = false,
-        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null, string? fullName = null, DateOnly? dateOfBirth = null, string? taxNumber = null) : base(id)
+        string? phone = null, bool phoneConfirmed = false, string? contactPhone = null, string? fullName = null, DateOnly? dateOfBirth = null, DateTimeOffset? oneTimeCodeAt = null) : base(id)
     {
         Email = email;
         EmailConfirmed = email != null && emailConfirmed;
@@ -17,7 +17,7 @@ public sealed class UserProfile : Entity
         Rename(displayName);
         FullName = fullName;
         DateOfBirth = dateOfBirth;
-        TaxNumber = taxNumber;
+        OneTimeCodeAt = oneTimeCodeAt;
     }
 
     public string? Phone { get; }
@@ -33,7 +33,8 @@ public sealed class UserProfile : Entity
 
     public string? FullName { get; }
     public DateOnly? DateOfBirth { get; }
-    public string? TaxNumber { get; }
+    /// <summary>When this session was opened with an emailed, SMS or bot code instead of a password.</summary>
+    public DateTimeOffset? OneTimeCodeAt { get; }
 
     public void Rename(string? displayName)
     {

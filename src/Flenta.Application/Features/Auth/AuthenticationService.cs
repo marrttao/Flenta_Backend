@@ -6,8 +6,10 @@ using Flenta.Domain.ValueObjects;
 
 namespace Flenta.Application.Features.Auth;
 
-public sealed partial class AuthenticationService(IIdentityProvider identityProvider, Abstractions.Admin.IAdminWorkflowRepository controls)
+public sealed partial class AuthenticationService(IIdentityProvider identityProvider, Abstractions.Admin.IAdminWorkflowRepository controls, IClock clock)
 {
+    private static readonly TimeSpan RecoveryWindow = TimeSpan.FromMinutes(15);
+
     public async Task<RegistrationResult> RegisterAsync(string email, string password, string displayName, string codeChallenge, CancellationToken cancellationToken, string? contactPhone = null)
     {
         var address = EmailAddress.Create(email);
@@ -70,27 +72,64 @@ public sealed partial class AuthenticationService(IIdentityProvider identityProv
     return await RequireActiveAsync(session, cancellationToken);
     }
 
-    public Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken)
+    public async Task ChangePasswordAsync(UserProfile profile, string accessToken, string? currentPassword, string newPassword, CancellationToken cancellationToken)
     {
         ValidatePassword(newPassword);
-        return identityProvider.ChangePasswordAsync(accessToken, newPassword, cancellationToken);
+        // A session just opened with a one-time code already proves ownership; its user may not know the old password.
+        var recentlyRecovered = profile.OneTimeCodeAt is { } time && time > clock.UtcNow - RecoveryWindow;
+        if (!recentlyRecovered) await ConfirmPasswordAsync(profile, currentPassword, cancellationToken);
+        await identityProvider.ChangePasswordAsync(accessToken, newPassword, cancellationToken);
     }
+
+    private async Task ConfirmPasswordAsync(UserProfile profile, string? password, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(password) || password.Length > 128)
+            throw new DomainValidationException("auth.current_password_required", "Enter your current password.");
+        AuthSession confirmation;
+        try { confirmation = await identityProvider.LoginAsync(profile.Email?.Value ?? profile.Phone!, password, cancellationToken); }
+        catch (ApplicationFailureException failure) when (failure.Kind == FailureKind.Unauthorized)
+        {
+            // A wrong password must not look like an expired session to the client.
+            throw InvalidCurrentPassword();
+        }
+        try { await identityProvider.LogoutAsync(confirmation.AccessToken, cancellationToken); }
+        catch (ApplicationFailureException) { /* The temporary session expires on its own. */ }
+        if (confirmation.User.Id != profile.Id) throw InvalidCurrentPassword();
+    }
+
+    private static ApplicationFailureException InvalidCurrentPassword() =>
+        new(FailureKind.Forbidden, "auth.invalid_current_password", "Current password is incorrect.");
 
     public Task LogoutAsync(string accessToken, CancellationToken cancellationToken) => identityProvider.LogoutAsync(accessToken, cancellationToken);
 
-    public async Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName,
+    public async Task<RegistrationResult> RegisterPendingAsync(string email, string password, string displayName,
         string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken)
     {
         var address = EmailAddress.Create(email);
         ValidatePassword(password);
         var name = UserProfile.NormalizeDisplayName(displayName);
         ValidateFullName(fullName);
-        var tax = Rnokpp.Parse(taxNumber).Value;
+        Rnokpp.Parse(taxNumber); // Validated early; stored only by the encrypted KYC details.
         var phone = string.IsNullOrWhiteSpace(contactPhone) ? null : PhoneNumber.Require(contactPhone);
-        var session = await identityProvider.RegisterPendingAsync(address.Value, password, name,
-            fullName.Trim(), dateOfBirth, phone, tax, cancellationToken);
+        var result = await identityProvider.RegisterPendingAsync(address.Value, password, name,
+            fullName.Trim(), dateOfBirth, phone, cancellationToken);
+        if (result.Session is not null) await RequireActiveAsync(result.Session, cancellationToken);
+        return result;
+    }
+
+    public async Task<AuthSession> VerifyRegistrationCodeAsync(string email, string code, CancellationToken cancellationToken)
+    {
+        var address = EmailAddress.Create(email);
+        if (code is null || !RecoveryCodePattern().IsMatch(code))
+            throw new DomainValidationException("auth.invalid_code", "A valid six-digit confirmation code is required.");
+        var session = await identityProvider.VerifyRegistrationCodeAsync(address.Value, code, cancellationToken);
+        if (!session.User.EmailConfirmed)
+            throw new ApplicationFailureException(FailureKind.Forbidden, "auth.email_not_confirmed", "Confirm your email before signing in.");
         return await RequireActiveAsync(session, cancellationToken);
     }
+
+    public Task ResendRegistrationCodeAsync(string email, CancellationToken cancellationToken) =>
+        identityProvider.ResendRegistrationCodeAsync(EmailAddress.Create(email).Value, cancellationToken);
 
     private static void ValidateFullName(string? value)
     {

@@ -9,6 +9,7 @@ public sealed class LocalEnvironmentTests
     {
         var directory = Directory.CreateTempSubdirectory();
         var file = Path.Combine(directory.FullName, ".env");
+        var personal = Path.Combine(directory.FullName, ".env.local");
         try
         {
             File.WriteAllText(file, "# Settings\nSupabase__Example='value=123'\nCors__Example=origin\nOTHER=ignored\n");
@@ -19,10 +20,15 @@ public sealed class LocalEnvironmentTests
                 Assert.Equal("origin", values["Cors:Example"]);
                 Assert.DoesNotContain("OTHER", values.Keys);
             }
+            File.WriteAllText(personal, "Telegram__Example=personal\nCors__Example=\n");
+            var overrides = LocalEnvironment.Read(directory.FullName);
+            Assert.Equal("personal", overrides["Telegram:Example"]);
+            Assert.Single(overrides);
         }
         finally
         {
             File.Delete(file);
+            File.Delete(personal);
             directory.Delete();
         }
     }

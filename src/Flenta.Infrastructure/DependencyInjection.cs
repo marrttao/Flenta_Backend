@@ -86,7 +86,10 @@ public static class DependencyInjection
                 sp => sp.GetRequiredService<PostgresTelegramLinkRepository>());
 
         services.AddOptions<Flenta.Application.Features.Telegram.TelegramPasswordRecoveryOptions>()
-             .BindConfiguration("TelegramPasswordRecovery");
+             .BindConfiguration("TelegramPasswordRecovery")
+             .Validate(options => string.IsNullOrEmpty(options.HmacKey) || BankingOptions.ValidKey(options.HmacKey),
+             "TelegramPasswordRecovery:HmacKey must be a base64-encoded 32-byte key.")
+             .ValidateOnStart();
 
         services.AddOptions<TelegramOptions>()
             .BindConfiguration("Telegram")
@@ -117,7 +120,6 @@ public static class DependencyInjection
         services.AddScoped<Flenta.Application.Abstractions.Desktop.IRecipientRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
         services.AddScoped<Flenta.Application.Abstractions.Desktop.ISupportRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
         services.AddScoped<Flenta.Application.Abstractions.Desktop.INotificationRepository>(p => p.GetRequiredService<PostgresDesktopRepository>());
-        services.AddScoped<Flenta.Application.Features.Analytics.AnalyticsService>();
         services.AddSingleton<IPinHasher, Pbkdf2PinHasher>();
         services.AddScoped<IFinanceRepository>(provider => provider.GetRequiredService<PostgresBankingStore>());
         services.AddHttpClient<IExchangeRateProvider, NbuExchangeRateProvider>(client => client.Timeout = TimeSpan.FromSeconds(10));
@@ -130,8 +132,6 @@ public static class DependencyInjection
             var settings = provider.GetRequiredService<IOptions<BankingOptions>>().Value;
             return new SandboxFeePolicy(settings.IbanFeeRate, Money.FromMinorUnits(settings.MinimumIbanFeeMinorUnits));
         });
-        services.AddHttpClient<SupabaseAdminDirectory>();        
-        services.AddSingleton<ISupabasePasswordReset>(sp => sp.GetRequiredService<SupabaseAdminDirectory>());
         return services;
     }
 }

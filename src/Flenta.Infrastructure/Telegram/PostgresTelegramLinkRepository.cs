@@ -14,25 +14,12 @@ internal sealed class PostgresTelegramLinkRepository(
     ITelegramLinkRepository,
     ITelegramPasswordRecoveryRepository
 {
-    private static void Log(string tag, string msg) =>
-        Console.WriteLine($"[{DateTimeOffset.UtcNow:O}] [{tag}] {msg}");
-
-    private static void LogEx(string tag, string msg, Exception ex)
-    {
-        Log(tag, $"{msg} | {ex.GetType().Name}: {ex.Message}");
-        Log(tag, $"StackTrace: {ex.StackTrace}");
-        if (ex.InnerException is not null)
-            Log(tag, $"Inner: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}");
-    }
-
     public Task<TelegramLinkInfo?> GetLinkAsync(
         Guid userId,
         CancellationToken cancellationToken)
     {
         if (userId == Guid.Empty)
             throw new ArgumentException("User ID cannot be empty.", nameof(userId));
-
-        Log("GetLinkAsync", $"START userId={userId}");
 
         return StorageAsync(() =>
             db.TelegramLinks
@@ -49,8 +36,6 @@ internal sealed class PostgresTelegramLinkRepository(
         CancellationToken cancellationToken)
     {
         ValidatePhoneNumber(phoneNumber);
-
-        Log("FindRecoveryTargetByPhoneAsync", $"START phone={phoneNumber}");
 
         return StorageAsync(() =>
             db.TelegramLinks
@@ -78,8 +63,6 @@ internal sealed class PostgresTelegramLinkRepository(
         if (expiresAt <= now)
             throw new ArgumentException("Expiration must be after creation.");
 
-        Log("CreateOrReplaceRecoveryAsync", $"START userId={userId} codeHashPrefix={codeHash[..8]}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -90,12 +73,9 @@ internal sealed class PostgresTelegramLinkRepository(
             var linked = await db.TelegramLinks
                 .AnyAsync(x => x.UserId == userId, cancellationToken);
 
-            Log("CreateOrReplaceRecoveryAsync", $"linked={linked} userId={userId}");
-
             if (!linked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CreateOrReplaceRecoveryAsync", $"NotLinked userId={userId}");
                 return TelegramRecoveryCreationResult.NotLinked;
             }
 
@@ -107,7 +87,6 @@ internal sealed class PostgresTelegramLinkRepository(
                 if (now - recovery.LastRequestedAt < TimeSpan.FromSeconds(60))
                 {
                     await transaction.CommitAsync(cancellationToken);
-                    Log("CreateOrReplaceRecoveryAsync", $"Cooldown userId={userId}");
                     return TelegramRecoveryCreationResult.Cooldown;
                 }
 
@@ -115,7 +94,6 @@ internal sealed class PostgresTelegramLinkRepository(
                     recovery.RequestsInWindow >= 3)
                 {
                     await transaction.CommitAsync(cancellationToken);
-                    Log("CreateOrReplaceRecoveryAsync", $"LimitReached userId={userId}");
                     return TelegramRecoveryCreationResult.LimitReached;
                 }
 
@@ -131,20 +109,9 @@ internal sealed class PostgresTelegramLinkRepository(
                         expiresAt));
             }
 
-            Log("CreateOrReplaceRecoveryAsync", $"calling SaveChangesAsync userId={userId}");
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("CreateOrReplaceRecoveryAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("CreateOrReplaceRecoveryAsync", $"SaveChangesAsync FAILED userId={userId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("CreateOrReplaceRecoveryAsync", $"DONE userId={userId}");
 
             return TelegramRecoveryCreationResult.Created;
         });
@@ -162,8 +129,6 @@ internal sealed class PostgresTelegramLinkRepository(
         if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
             throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
 
-        Log("TryConsumeRecoveryAsync", $"START userId={userId}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -177,7 +142,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (recovery is null || !recovery.IsUsable(now))
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("TryConsumeRecoveryAsync", $"not usable userId={userId}");
                 return false;
             }
 
@@ -195,7 +159,6 @@ internal sealed class PostgresTelegramLinkRepository(
             {
                 recovery.RegisterFailedAttempt();
 
-                Log("TryConsumeRecoveryAsync", $"mismatch -> RegisterFailedAttempt userId={userId}");
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
 
@@ -207,7 +170,6 @@ internal sealed class PostgresTelegramLinkRepository(
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
-            Log("TryConsumeRecoveryAsync", $"DONE consumed userId={userId}");
             return true;
         });
     }
@@ -218,8 +180,6 @@ internal sealed class PostgresTelegramLinkRepository(
     {
         if (userId == Guid.Empty)
             throw new ArgumentException("User ID cannot be empty.", nameof(userId));
-
-        Log("UnlinkAsync", $"START userId={userId}");
 
         return StorageAsync(async () =>
         {
@@ -238,27 +198,15 @@ internal sealed class PostgresTelegramLinkRepository(
                 .Where(x => x.UserId == userId)
                 .ToListAsync(cancellationToken);
 
-            Log("UnlinkAsync", $"found link={(link is not null)} tokens={tokens.Count} recovery={(recovery is not null)} userId={userId}");
-
             if (link is not null)
                 db.TelegramLinks.Remove(link);
 
             if (tokens.Count > 0)
                 db.TelegramLinkTokens.RemoveRange(tokens);
 
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("UnlinkAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("UnlinkAsync", $"SaveChangesAsync FAILED userId={userId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("UnlinkAsync", $"DONE userId={userId}");
             return link is not null;
         });
     }
@@ -275,8 +223,6 @@ internal sealed class PostgresTelegramLinkRepository(
         if (string.IsNullOrWhiteSpace(codeHash) || codeHash.Length != 64)
             throw new ArgumentException("Code hash must contain 64 characters.", nameof(codeHash));
 
-        Log("VerifyRecoveryAsync", $"START userId={userId}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -290,7 +236,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (recovery is null || !recovery.IsUsable(now))
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("VerifyRecoveryAsync", $"not usable userId={userId}");
                 return false;
             }
 
@@ -307,74 +252,40 @@ internal sealed class PostgresTelegramLinkRepository(
                 recovery.RegisterFailedAttempt();
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
-                Log("VerifyRecoveryAsync", $"mismatch -> RegisterFailedAttempt userId={userId}");
                 return false;
             }
 
             await transaction.CommitAsync(cancellationToken);
-            Log("VerifyRecoveryAsync", $"DONE ok (not consumed) userId={userId}");
             return true;
         });
     }
 
-    public async Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
+    public Task<TelegramLinkTokenCreationResult> CreateLinkTokenAsync(
         Guid userId,
         string tokenHash,
         DateTimeOffset createdAt,
         DateTimeOffset expiresAt,
         CancellationToken cancellationToken)
     {
-        var conn = db.Database.GetDbConnection();
-        Log("CreateLinkTokenAsync",
-            $"START userId={userId} hashPrefix={tokenHash[..8]} host={conn.DataSource} db={conn.Database}");
-
-        try
+        return StorageAsync(async () =>
         {
             var alreadyLinked = await db.TelegramLinks
                 .AsNoTracking()
                 .AnyAsync(x => x.UserId == userId, cancellationToken);
 
-            Log("CreateLinkTokenAsync", $"alreadyLinked={alreadyLinked} userId={userId}");
-
             if (alreadyLinked)
-            {
-                Log("CreateLinkTokenAsync", $"returning UserAlreadyLinked userId={userId}");
                 return TelegramLinkTokenCreationResult.UserAlreadyLinked;
-            }
 
-            var entity = new TelegramLinkToken(
+            db.TelegramLinkTokens.Add(new TelegramLinkToken(
                 Guid.NewGuid(),
                 userId,
                 tokenHash,
                 createdAt,
-                expiresAt);
+                expiresAt));
 
-            await db.TelegramLinkTokens.AddAsync(entity, cancellationToken);
-            Log("CreateLinkTokenAsync", $"entity added id={entity.Id} calling SaveChangesAsync");
-
-            int affected;
-            try
-            {
-                affected = await db.SaveChangesAsync(cancellationToken);
-                Log("CreateLinkTokenAsync", $"SaveChangesAsync OK affected={affected} id={entity.Id}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("CreateLinkTokenAsync", $"SaveChangesAsync FAILED id={entity.Id}", ex);
-                throw;
-            }
-
-            if (affected == 0)
-                Log("CreateLinkTokenAsync", $"WARNING affected=0 — запис НЕ виконано! id={entity.Id}");
-
-            Log("CreateLinkTokenAsync", $"DONE id={entity.Id}");
+            await db.SaveChangesAsync(cancellationToken);
             return TelegramLinkTokenCreationResult.Created;
-        }
-        catch (Exception ex)
-        {
-            LogEx("CreateLinkTokenAsync", $"FAILED userId={userId}", ex);
-            throw;
-        }
+        });
     }
 
     public Task<TelegramLinkTokenReservationResult> ReserveLinkTokenAsync(
@@ -386,9 +297,6 @@ internal sealed class PostgresTelegramLinkRepository(
     {
         if (telegramUserId <= 0 || chatId <= 0)
             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
-
-        Log("ReserveLinkTokenAsync",
-            $"START hashPrefix={tokenHash[..8]} tgUserId={telegramUserId} chatId={chatId}");
 
         return StorageAsync(async () =>
         {
@@ -406,7 +314,6 @@ internal sealed class PostgresTelegramLinkRepository(
                 token.ExpiresAt <= now)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("ReserveLinkTokenAsync", $"InvalidOrExpired hashPrefix={tokenHash[..8]}");
                 return TelegramLinkTokenReservationResult.InvalidOrExpired;
             }
 
@@ -418,8 +325,6 @@ internal sealed class PostgresTelegramLinkRepository(
                     token.PendingChatId == chatId;
 
                 await transaction.CommitAsync(cancellationToken);
-                Log("ReserveLinkTokenAsync",
-                    $"already pending same={sameReservation} tgUserId={telegramUserId}");
 
                 return sameReservation
                     ? TelegramLinkTokenReservationResult.Reserved
@@ -437,25 +342,14 @@ internal sealed class PostgresTelegramLinkRepository(
             if (anotherReservationExists)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("ReserveLinkTokenAsync", $"AlreadyReserved (another) tgUserId={telegramUserId}");
                 return TelegramLinkTokenReservationResult.AlreadyReserved;
             }
 
             token.Reserve(telegramUserId, chatId);
 
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("ReserveLinkTokenAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("ReserveLinkTokenAsync", $"SaveChangesAsync FAILED tgUserId={telegramUserId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("ReserveLinkTokenAsync", $"DONE Reserved tgUserId={telegramUserId}");
             return TelegramLinkTokenReservationResult.Reserved;
         });
     }
@@ -474,9 +368,6 @@ internal sealed class PostgresTelegramLinkRepository(
         if (telegramUserId <= 0 || chatId <= 0)
             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
 
-        Log("CompleteLinkAsync",
-            $"START hashPrefix={tokenHash[..8]} tgUserId={telegramUserId} phone={phoneNumber}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -490,7 +381,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (token is null || token.ConsumedAt.HasValue || token.ExpiresAt <= now)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"InvalidOrExpired hashPrefix={tokenHash[..8]}");
                 return TelegramLinkCompletionResult.InvalidOrExpired;
             }
 
@@ -498,7 +388,6 @@ internal sealed class PostgresTelegramLinkRepository(
                 token.PendingChatId != chatId)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"ReservationMismatch hashPrefix={tokenHash[..8]}");
                 return TelegramLinkCompletionResult.ReservationMismatch;
             }
 
@@ -511,7 +400,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (userAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"UserAlreadyLinked userId={token.UserId}");
                 return TelegramLinkCompletionResult.UserAlreadyLinked;
             }
 
@@ -520,7 +408,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (telegramAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"TelegramAccountAlreadyLinked tgUserId={telegramUserId}");
                 return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
             }
 
@@ -529,7 +416,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (phoneAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"PhoneNumberAlreadyLinked phone={phoneNumber}");
                 return TelegramLinkCompletionResult.PhoneNumberAlreadyLinked;
             }
 
@@ -543,19 +429,9 @@ internal sealed class PostgresTelegramLinkRepository(
 
             token.Consume(now);
 
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("CompleteLinkAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("CompleteLinkAsync", $"SaveChangesAsync FAILED userId={token.UserId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("CompleteLinkAsync", $"DONE Linked userId={token.UserId}");
             return TelegramLinkCompletionResult.Linked;
         });
     }
@@ -573,9 +449,6 @@ internal sealed class PostgresTelegramLinkRepository(
         if (telegramUserId <= 0 || chatId <= 0)
             throw new ArgumentOutOfRangeException(nameof(telegramUserId));
 
-        Log("CompleteReservedLinkAsync",
-            $"START tgUserId={telegramUserId} chatId={chatId} phone={phoneNumber}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -592,8 +465,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (candidates.Count != 1)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync",
-                    $"InvalidOrExpired candidates={candidates.Count} tgUserId={telegramUserId}");
                 return TelegramLinkCompletionResult.InvalidOrExpired;
             }
 
@@ -612,7 +483,6 @@ internal sealed class PostgresTelegramLinkRepository(
                 token.PendingChatId != chatId)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync", $"InvalidOrExpired (recheck) id={tokenId}");
                 return TelegramLinkCompletionResult.InvalidOrExpired;
             }
 
@@ -633,8 +503,6 @@ internal sealed class PostgresTelegramLinkRepository(
                 activeReservations[0] != token.Id)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync",
-                    $"InvalidOrExpired (active={activeReservations.Count}) id={token.Id}");
                 return TelegramLinkCompletionResult.InvalidOrExpired;
             }
 
@@ -643,7 +511,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (userAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync", $"UserAlreadyLinked userId={token.UserId}");
                 return TelegramLinkCompletionResult.UserAlreadyLinked;
             }
 
@@ -652,7 +519,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (telegramAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync", $"TelegramAccountAlreadyLinked tgUserId={telegramUserId}");
                 return TelegramLinkCompletionResult.TelegramAccountAlreadyLinked;
             }
 
@@ -661,7 +527,6 @@ internal sealed class PostgresTelegramLinkRepository(
             if (phoneAlreadyLinked)
             {
                 await transaction.CommitAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync", $"PhoneNumberAlreadyLinked phone={phoneNumber}");
                 return TelegramLinkCompletionResult.PhoneNumberAlreadyLinked;
             }
 
@@ -675,19 +540,9 @@ internal sealed class PostgresTelegramLinkRepository(
 
             token.Consume(now);
 
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("CompleteReservedLinkAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("CompleteReservedLinkAsync", $"SaveChangesAsync FAILED userId={token.UserId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("CompleteReservedLinkAsync", $"DONE Linked userId={token.UserId}");
             return TelegramLinkCompletionResult.Linked;
         });
     }
@@ -703,8 +558,6 @@ internal sealed class PostgresTelegramLinkRepository(
 
         if (leaseExpiresAt <= now)
             throw new ArgumentException("Lease expiration must be after now.");
-
-        Log("TryAcquireUpdateAsync", $"START updateId={updateId}");
 
         return StorageAsync(async () =>
         {
@@ -722,33 +575,20 @@ internal sealed class PostgresTelegramLinkRepository(
                     existing.LeaseExpiresAt > now)
                 {
                     await transaction.CommitAsync(cancellationToken);
-                    Log("TryAcquireUpdateAsync", $"skip processed={existing.ProcessedAt.HasValue} updateId={updateId}");
                     return false;
                 }
 
                 existing.RenewLease(leaseExpiresAt);
-                Log("TryAcquireUpdateAsync", $"renew lease updateId={updateId}");
             }
             else
             {
                 db.TelegramProcessedUpdates.Add(
                     new TelegramProcessedUpdate(updateId, leaseExpiresAt));
-                Log("TryAcquireUpdateAsync", $"add new updateId={updateId}");
             }
 
-            try
-            {
-                var affected = await db.SaveChangesAsync(cancellationToken);
-                Log("TryAcquireUpdateAsync", $"SaveChangesAsync OK affected={affected}");
-            }
-            catch (Exception ex)
-            {
-                LogEx("TryAcquireUpdateAsync", $"SaveChangesAsync FAILED updateId={updateId}", ex);
-                throw;
-            }
+            await db.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
-            Log("TryAcquireUpdateAsync", $"DONE acquired updateId={updateId}");
             return true;
         });
     }
@@ -758,8 +598,6 @@ internal sealed class PostgresTelegramLinkRepository(
         DateTimeOffset processedAt,
         CancellationToken cancellationToken)
     {
-        Log("MarkUpdateProcessedAsync", $"START updateId={updateId}");
-
         return StorageAsync(async () =>
         {
             await using var transaction =
@@ -772,17 +610,15 @@ internal sealed class PostgresTelegramLinkRepository(
 
             if (update is null)
             {
-                Log("MarkUpdateProcessedAsync", $"update NOT FOUND updateId={updateId}");
                 throw new InvalidOperationException(
                     "Telegram update reservation was not found.");
             }
 
             update.MarkProcessed(processedAt);
 
-            var affected = await db.SaveChangesAsync(cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
-            Log("MarkUpdateProcessedAsync", $"DONE updateId={updateId} affected={affected}");
             return true;
         });
     }
@@ -823,13 +659,9 @@ internal sealed class PostgresTelegramLinkRepository(
         {
             var lockId = BinaryPrimitives.ReadInt64BigEndian(hash);
 
-            Log("AcquireLockAsync", $"pg_advisory_xact_lock key={key} lockId={lockId}");
-
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock({lockId})",
                 cancellationToken);
-
-            Log("AcquireLockAsync", $"lock acquired key={key}");
         }
         finally
         {
@@ -841,7 +673,6 @@ internal sealed class PostgresTelegramLinkRepository(
     {
         if (string.IsNullOrWhiteSpace(db.Database.GetConnectionString()))
         {
-            Log("StorageAsync", "connectionString is empty -> storage_not_configured");
             throw new ApplicationFailureException(
                 FailureKind.Unavailable,
                 "telegram.storage_not_configured",
@@ -861,7 +692,6 @@ internal sealed class PostgresTelegramLinkRepository(
             DbUpdateException or
             TimeoutException)
         {
-            LogEx("StorageAsync", "wrapping DB exception -> storage_unavailable", exception);
             throw new ApplicationFailureException(
                 FailureKind.Unavailable,
                 "telegram.storage_unavailable",
@@ -869,26 +699,10 @@ internal sealed class PostgresTelegramLinkRepository(
         }
     }
 
-    public async Task DeleteLinkTokensAsync(Guid userId, CancellationToken cancellationToken)
-    {
-        var conn = db.Database.GetDbConnection();
-        Log("DeleteLinkTokensAsync",
-            $"START userId={userId} host={conn.DataSource} db={conn.Database}");
-
-        try
-        {
-            var affected = await db.TelegramLinkTokens
-                .Where(x => x.UserId == userId)
-                .ExecuteDeleteAsync(cancellationToken);
-
-            Log("DeleteLinkTokensAsync", $"OK deleted={affected} userId={userId}");
-        }
-        catch (Exception ex)
-        {
-            LogEx("DeleteLinkTokensAsync", $"FAILED userId={userId}", ex);
-            throw;
-        }
-    }
+    public Task DeleteLinkTokensAsync(Guid userId, CancellationToken cancellationToken) =>
+        StorageAsync(() => db.TelegramLinkTokens
+            .Where(x => x.UserId == userId)
+            .ExecuteDeleteAsync(cancellationToken));
 
     public Task<Guid?> FindUserIdByPhoneAsync(
         string phoneNumber,
@@ -896,8 +710,6 @@ internal sealed class PostgresTelegramLinkRepository(
     {
         if (string.IsNullOrWhiteSpace(phoneNumber))
             throw new ArgumentException("Phone number cannot be empty.", nameof(phoneNumber));
-
-        Log("FindUserIdByPhoneAsync", $"START phone={phoneNumber}");
 
         return StorageAsync(() =>
             db.TelegramLinks

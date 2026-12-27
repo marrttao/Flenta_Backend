@@ -62,10 +62,6 @@ public sealed partial class BankingDbContext
         details.HasKey(d => d.Id);
         details.Property(d => d.Id).ValueGeneratedNever();
         details.HasIndex(d => d.OwnerId).IsUnique();
-        details.Property(d => d.FullName).HasMaxLength(100);
-        details.Property(d => d.TaxNumber).HasMaxLength(10);
-        details.Property(d => d.DocumentType).HasMaxLength(16);
-        details.Property(d => d.DocumentNumber).HasMaxLength(32);
-        details.Property(d => d.IssuingAuthority).HasMaxLength(200);
+        details.Property(d => d.Ciphertext).HasMaxLength(8192);
     }
 }

@@ -100,7 +100,7 @@ internal sealed partial class PostgresBankingStore(BankingDbContext db, IOptions
     public async Task<IReadOnlyList<BankTransaction>> TransactionsAsync(Guid owner, int offset, int limit, CancellationToken cancellationToken, TransactionFilter? filter = null)
     {
         EnsureConfigured();
-        return await ReadAsync(() => Filter(VisibleTransactions(owner), db, owner, filter).OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Skip(offset).Take(limit).ToListAsync(cancellationToken));
+        return await ReadAsync(() => VisibleTransactions(owner).Filter(db, owner, filter).OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Skip(offset).Take(limit).ToListAsync(cancellationToken));
     }
 
     public Task<BankTransaction?> OwnedTransactionAsync(Guid owner, Guid transactionId, CancellationToken cancellationToken)

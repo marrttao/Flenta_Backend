@@ -14,7 +14,7 @@ public static class ApiServiceCollectionExtensions
     {
         services.AddControllers(options => options.Filters.Add<SessionFilter>());
         services.AddSingleton<Flenta.Application.Features.Auth.OperationCodes>();
-        services.AddOpenApi();
+        services.AddOpenApi(options => options.AddFlentaDocumentation());
         services.AddHealthChecks();
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, HttpCurrentUser>();
@@ -50,6 +50,10 @@ public static class ApiServiceCollectionExtensions
                     QueueLimit = 0,
                     AutoReplenishment = true
                 }));
+            // Four digits need a per-card budget: an IP limit alone would let a stolen session try them all.
+            options.AddPolicy("pin", context => RateLimitPartition.GetFixedWindowLimiter(
+                "pin:" + (Guid.TryParse(context.Request.RouteValues["id"]?.ToString(), out var card) ? card : Guid.Empty),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0, AutoReplenishment = true }));
             options.AddPolicy("sessions", context => RateLimitPartition.GetFixedWindowLimiter(
                 "sessions:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
@@ -64,7 +68,8 @@ public static class ApiServiceCollectionExtensions
                 }));
             options.OnRejected = async (context, _) =>
             {
-                context.HttpContext.Response.Headers.RetryAfter = "60";
+                context.HttpContext.Response.Headers.RetryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait)
+                    ? Math.Ceiling(wait.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture) : "60";
                 await Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: "Too many attempts. Try again later.",
                     extensions: new Dictionary<string, object?> { ["code"] = "auth.rate_limited" }).ExecuteAsync(context.HttpContext);
             };

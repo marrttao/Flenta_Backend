@@ -86,7 +86,15 @@ internal sealed class PostgresAdminWorkflowRepository(BankingDbContext db, IOpti
             rows = rows.Where(v => matches.Contains(v.OwnerId) || isId && (v.Id == id || v.OwnerId == id)
                 || tax != null && db.IdentitySnapshots.Where(s => s.VerificationId == v.Id).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).Select(s => s.TaxFingerprint).FirstOrDefault() == tax);
         }
-        if (!string.IsNullOrEmpty(status)) { var filter = Enum.Parse<KycStatus>(status); rows = rows.Where(v => v.Status == filter); }
+        if (!string.IsNullOrEmpty(status)) { 
+            // A current manual decision replaces the provider status everywhere else, so the filter follows it too.
+            var filter = Enum.Parse<KycStatus>(status);
+            rows = rows.Select(v => new { Row = v, Manual = db.ManualReviews.Where(m => m.VerificationId == v.Id && m.CreatedAt >= v.UpdatedAt)
+                    .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).Select(m => (bool?)m.Approved).FirstOrDefault() })
+                .Where(x => x.Manual == null ? x.Row.Status == filter
+                    : x.Manual == true ? filter == KycStatus.Verified : filter == KycStatus.Rejected)
+                .Select(x => x.Row);
+        }
         var total = await rows.CountAsync(ct);
         var items = await rows.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id).Skip((page - 1) * 8).Take(8).ToListAsync(ct);
         var result = new List<AdminKycItem>();

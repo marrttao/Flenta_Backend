@@ -147,7 +147,9 @@ public sealed class AuthController(
         CancellationToken cancellationToken)
     {
         await authentication.ChangePasswordAsync(
+            currentUser.Profile,
             currentUser.AccessToken,
+            request.CurrentPassword,
             request.NewPassword,
             cancellationToken);
 
@@ -173,10 +175,21 @@ public sealed class AuthController(
     }
 
     [AllowAnonymous, HttpPost("register-pending")]
-    public Task<AuthSession> RegisterPending(RegisterPendingRequest request, CancellationToken cancellationToken) =>
+    public Task<RegistrationResult> RegisterPending(RegisterPendingRequest request, CancellationToken cancellationToken) =>
         authentication.RegisterPendingAsync(
             request.Email, request.Password, request.DisplayName, request.FullName,
             request.DateOfBirth, request.Phone, request.TaxNumber, cancellationToken);
+
+    [AllowAnonymous, HttpPost("register-pending/verify")]
+    public Task<AuthSession> VerifyRegistration(VerifyRecoveryRequest request, CancellationToken cancellationToken) =>
+        authentication.VerifyRegistrationCodeAsync(request.Email, request.Code, cancellationToken);
+
+    [AllowAnonymous, HttpPost("register-pending/resend")]
+    public async Task<IActionResult> ResendRegistration(RecoveryRequest request, CancellationToken cancellationToken)
+    {
+        await authentication.ResendRegistrationCodeAsync(request.Email, cancellationToken);
+        return Accepted();
+    }
 }
 
 public sealed record RegisterRequest(
@@ -205,7 +218,8 @@ public sealed record VerifyRecoveryRequest(
     [Required, StringLength(6, MinimumLength = 6)] string Code);
 
 public sealed record PasswordRequest(
-    [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
+    [Required, StringLength(128, MinimumLength = 12)] string NewPassword,
+    [StringLength(128)] string? CurrentPassword = null);
 
 public sealed record TelegramRecoveryRequest(
     [Required, StringLength(32, MinimumLength = 8)] string PhoneNumber);

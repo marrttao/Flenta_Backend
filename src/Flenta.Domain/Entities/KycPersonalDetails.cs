@@ -3,36 +3,12 @@ using Flenta.Domain.Exceptions;
 
 namespace Flenta.Domain.Entities;
 
-public sealed class KycPersonalDetails : Entity
+/// <summary>Validated identity document fields. They exist in memory only; storage keeps the ciphertext.</summary>
+public sealed record PersonalDetails(string FullName, string TaxNumber, string DocumentType, string DocumentNumber,
+    DateOnly DateOfIssue, string IssuingAuthority)
 {
-    private KycPersonalDetails() : base(Guid.NewGuid()) { }
-
-    public KycPersonalDetails(Guid ownerId, string fullName, string taxNumber,
-        string documentType, string documentNumber, DateOnly dateOfIssue,
-        string issuingAuthority, DateTimeOffset now) : base(Guid.NewGuid())
-    {
-        if (ownerId == Guid.Empty) throw new DomainValidationException("kyc.personal_details.invalid_owner", "Owner is required.");
-        OwnerId = ownerId;
-        CreatedAt = now;
-        Apply(fullName, taxNumber, documentType, documentNumber, dateOfIssue, issuingAuthority, now);
-    }
-
-    public Guid OwnerId { get; private set; }
-    public string FullName { get; private set; } = "";
-    public string TaxNumber { get; private set; } = "";
-    public string DocumentType { get; private set; } = "";
-    public string DocumentNumber { get; private set; } = "";
-    public DateOnly DateOfIssue { get; private set; }
-    public string IssuingAuthority { get; private set; } = "";
-    public DateTimeOffset CreatedAt { get; private set; }
-    public DateTimeOffset UpdatedAt { get; private set; }
-
-    public void Update(string fullName, string taxNumber, string documentType,
-        string documentNumber, DateOnly dateOfIssue, string issuingAuthority, DateTimeOffset now)
-        => Apply(fullName, taxNumber, documentType, documentNumber, dateOfIssue, issuingAuthority, now);
-
-    private void Apply(string fullName, string taxNumber, string documentType,
-        string documentNumber, DateOnly dateOfIssue, string issuingAuthority, DateTimeOffset now)
+    public static PersonalDetails Create(string? fullName, string? taxNumber, string? documentType,
+        string? documentNumber, DateOnly dateOfIssue, string? issuingAuthority, DateTimeOffset now)
     {
         var name = fullName?.Trim() ?? "";
         if (name.Length is < 2 or > 100 || name.Any(char.IsControl)
@@ -70,7 +46,31 @@ public sealed class KycPersonalDetails : Entity
                 throw new DomainValidationException("kyc.personal_details.invalid_issuing_authority", "Issuing authority is invalid.");
         }
 
-        FullName = name; TaxNumber = tax; DocumentType = type; DocumentNumber = number;
-        DateOfIssue = dateOfIssue; IssuingAuthority = authority; UpdatedAt = now;
+        return new PersonalDetails(name, tax, type, number, dateOfIssue, authority);
+    }
+}
+
+public sealed class KycPersonalDetails : Entity
+{
+    private KycPersonalDetails() : base(Guid.NewGuid()) { }
+
+    public KycPersonalDetails(Guid ownerId, string ciphertext, DateTimeOffset now) : base(Guid.NewGuid())
+    {
+        if (ownerId == Guid.Empty) throw new DomainValidationException("kyc.personal_details.invalid_owner", "Owner is required.");
+        OwnerId = ownerId;
+        CreatedAt = now;
+        Replace(ciphertext, now);
+    }
+
+    public Guid OwnerId { get; private set; }
+    public string Ciphertext { get; private set; } = "";
+    public DateTimeOffset CreatedAt { get; private set; }
+    public DateTimeOffset UpdatedAt { get; private set; }
+
+    public void Replace(string ciphertext, DateTimeOffset now)
+    {
+        if (string.IsNullOrEmpty(ciphertext)) throw new DomainValidationException("kyc.personal_details.invalid", "Encrypted details are required.");
+        Ciphertext = ciphertext;
+        UpdatedAt = now;
     }
 }

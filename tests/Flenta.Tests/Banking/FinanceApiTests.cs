@@ -233,8 +233,14 @@ public sealed partial class PostgresApiTests
         var summary = (await alice.GetFromJsonAsync<AnalyticsSummary>(
             $"/api/finance/analytics?from={today}&through={today}"))!;
         Assert.Equal("UAH", summary.Currency);
-        Assert.Equal(1010m, summary.Income.Total);
+        Assert.Equal(1000m, summary.Income.Total);
         Assert.Equal(300m, summary.Spending.Total);
+        var uah = Assert.Single(summary.Currencies, c => c.Currency == "UAH");
+        Assert.Equal((1000m, 300m, 50m, 10m, 40m, 1), (uah.Income, uah.Expenses, uah.SavingsDeposited, uah.SavingsWithdrawn, uah.SavingsBalance, uah.Purchases));
+        Assert.Equal(["UAH", "USD", "EUR"], summary.Currencies.Select(c => c.Currency));
+        Assert.Equal(uah.Expenses, summary.Spending.Categories.Sum(c => c.Amount));
+        foreach (var invalid in new[] { "currency=GBP", "from=0001-01-01&through=0001-01-02", "from=2026-02-02&through=2026-02-01", "from=2024-01-01&through=2026-01-01" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await alice.GetAsync("/api/finance/analytics?" + invalid)).StatusCode);
 
         var received = (await bob.GetFromJsonAsync<AnalyticsSummary>(
             $"/api/finance/analytics?from={today}&through={today}"))!;

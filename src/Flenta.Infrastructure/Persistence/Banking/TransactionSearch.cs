@@ -32,6 +32,12 @@ internal static class TransactionSearch
         if (filter.Until is { } until) rows = rows.Where(t => t.CreatedAt < until);
         if (filter.Kind is { } type) rows = rows.Where(t => t.Kind == type);
         if (filter.Status is { } status) rows = rows.Where(t => t.Status == status);
+        if (filter.Category is { } category) rows = rows.Where(t => t.Category == category);
+        if (filter.CardId is { } card) rows = rows.Where(t => t.CardId == card);
+        if (filter.Direction == "incoming")
+            rows = rows.Where(t => t.DestinationAccountId != null && db.Accounts.Any(a => a.Id == t.DestinationAccountId && a.OwnerId == owner));
+        else if (filter.Direction == "outgoing")
+            rows = rows.Where(t => db.Accounts.Any(a => a.Id == t.SourceAccountId && a.OwnerId == owner));
         var text = filter.Query;
         if (text.Length == 0) return rows;
 
@@ -45,6 +51,9 @@ internal static class TransactionSearch
         var recipients = db.SavedRecipients.Where(r => r.OwnerId == owner && EF.Functions.ILike(r.Name, pattern, "!"));
         return rows.Where(t => kinds.Contains(t.Kind) || t.AmountMinorUnits == amount
             || (t.Memo != null && EF.Functions.ILike(t.Memo, pattern, "!"))
+            || (t.Merchant != null && EF.Functions.ILike(t.Merchant, pattern, "!"))
+            || (t.Reference != null && EF.Functions.ILike(t.Reference, pattern, "!"))
+            || (t.FailureCode != null && EF.Functions.ILike(t.FailureCode, pattern, "!"))
             || (t.DestinationIban != null && (EF.Functions.ILike(t.DestinationIban, pattern, "!")
                 || recipients.Any(r => r.Iban == t.DestinationIban)))
             || (t.DestinationAccountId != null && db.Accounts.Any(a => a.Id == t.DestinationAccountId

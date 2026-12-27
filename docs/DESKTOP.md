@@ -4,7 +4,7 @@ The desktop uses the existing Domain → Application → Infrastructure/API boun
 ## Configuration
 Use the existing Supabase, Banking and Didit options. The client directory requires the server-only Admin__SupabaseSecretKey (sb_secret_... or legacy service_role). It is never returned to the browser. Roles come only from freshly fetched Supabase app_metadata.role=admin and a confirmed email. The application does not assign roles, change client emails/passwords, or overwrite legal names in Auth metadata.
 
-Banking__CardEncryptionKey must remain stable: it protects virtual card secrets and authenticated document-identity snapshots with distinct associated data. Back it up securely; changing it without a planned re-encryption makes old ciphertext unreadable. Supabase__PublishableKey remains the ordinary Auth API key. The API reads .env from its content root or the backend repository root. Environment variables take priority. See .env.example. No new secret belongs in source control.
+Banking__CardEncryptionKey must remain stable: it protects virtual card secrets and authenticated document-identity snapshots with distinct associated data. Back it up securely; changing it without a planned re-encryption makes old ciphertext unreadable. Supabase__PublishableKey remains the ordinary Auth API key. The API reads .env.local, or .env when it is absent, from its working folder up to the repository root. Environment variables take priority. See .env.example. No new secret belongs in source control.
 
 Banking remains a sandbox. Card transfers route only to issued sandbox cards; IBAN transfers route only inside this sandbox. Mobile/loan/cash operations post virtual ledger movements and make no external telco, lender or issuer request. Administrative notifications are in-app inbox messages; no external push, SMS or email delivery is claimed.
 
@@ -26,9 +26,17 @@ Money-changing requests require Idempotency-Key (nonempty UUID). Lost-response r
 
 GET /api/auth/sessions lists devices observed by Flenta since the session registry migration. DELETE /api/auth/sessions/{id} revokes a different device for this user in Flenta. POST /api/auth/sessions/sign-out-others also signs out other refresh sessions at Supabase. Both actions return HTTP 204. The registry enforces revocation against the validated session ID across token refreshes. It does not issue a global ban for a single device. Sessions expired outside Flenta can remain visible until reconciled.
 
+POST /api/auth/register-pending creates an unconfirmed Supabase account and returns requiresEmailConfirmation. POST /api/auth/register-pending/verify takes email and the emailed six-digit code and returns the session; /register-pending/resend takes email. The "Confirm signup" email template must contain {{ .Token }}. The API never confirms an email or phone by itself: a phone becomes a login factor only after an SMS code or Telegram linking.
+
+PUT /api/auth/password takes newPassword and currentPassword. The current password may be omitted only within 15 minutes of a recovery or one-time-code sign-in. Errors: 400 auth.current_password_required, 403 auth.invalid_current_password.
+
+Setting, changing and checking a card PIN share a limit of ten attempts per card in 15 minutes.
+
 Phone authentication requires the Supabase Phone provider, phone confirmation and an SMS gateway. POST /api/auth/phone/register takes phone, password and displayName. POST /api/auth/phone/login takes phone and password. POST /api/auth/phone/recover takes phone and never requests account creation. POST /api/auth/phone/verify takes phone and code for signup or recovery. Use the returned session and the existing MFA and PUT /api/auth/password flow to set a new password. Authenticated POST /api/auth/phone/change takes phone and /api/auth/phone/change/verify takes phone and code. Email registration's optional contactPhone is unverified profile information and cannot grant access.
 
-GET /api/transactions supports q, from, through, kind, status, offset and limit. Dates are inclusive UTC calendar dates. Recipient names come only from the signed-in user's saved recipients. Apply IndividualCardFreeze and SessionRegistry after the existing migrations before starting the API.
+GET /api/transactions supports q, from, through, kind, status, category, direction (incoming or outgoing), cardId, offset and limit. Search covers memo, amount, operation type, merchant, reference and saved recipients. Dates are inclusive UTC calendar dates. Recipient names come only from the signed-in user's saved recipients. Apply IndividualCardFreeze and SessionRegistry after the existing migrations before starting the API.
+
+GET /api/finance/analytics takes from, through (at most 367 days) and currency. spending and income split one currency by category and compare it with the previous period; currencies lists totals for UAH, USD and EUR. Transfers between own accounts, savings, exchanges, adjustments and compensated operations are neither income nor spending.
 
 ## Administration
 Read routes: /api/admin/access, /overview, /clients, /clients/{id}, /transactions, /kyc and /kyc/{id}/evidence. Clients retain email search and pagination. Transaction search/filtering uses client, UUID, status, kind and UTC date. KYC search supports display name/email/UUID and an exact RNOKPP using a keyed fingerprint; identity fields are encrypted at rest.
@@ -46,7 +54,11 @@ All require current admin access, password confirmation, a 5–1000 character re
 Identity snapshots contain authenticated ciphertext only (plus keyed digests for deduplication/search). Document media remains with Didit: evidence retrieval returns temporary provider links, never persisted links or document copies. Provider status/history is preserved. Configure both status.updated and data.updated webhooks to capture status and extracted-data updates. Older verifications can populate identity snapshots on status refresh.
 
 ## Migrations and checks
-Five additive migrations are prepared: DesktopWorkflows, DesktopStatementsAndProfile, DesktopDataConstraints, EncryptedIdentitySnapshots and KycReviewSearch. Private tables enable RLS and revoke browser roles. Notification receipts have a composite foreign key tying the message to its owner. Rollbacks that would discard identity/audit/user content are guarded.
+Five additive migrations are prepared: DesktopWorkflows, DesktopStatementsAndProfile, DesktopDataConstraints, EncryptedIdentitySnapshots and KycReviewSearch. Private tables enable RLS and revoke browser roles.
+
+ProtectPersonalData replaces the plaintext columns of kyc.personal_details with one encrypted field and closes that table and the four telegram_* tables to browser roles. SQL cannot encrypt existing rows because the key belongs to the application. The migration therefore stops while kyc.personal_details contains rows: export or delete them first, then clients enter the details again. Deploy it together with this API version.
+
+Notification receipts have a composite foreign key tying the message to its owner. Rollbacks that would discard identity/audit/user content are guarded.
 
 Review the SQL on an isolated database before applying anything to an existing environment. Working/production database migrations require the owner’s separate approval. The normal API startup never runs Database.Migrate.
 

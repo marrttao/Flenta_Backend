@@ -8,4 +8,6 @@ public interface IIdentityVault
     string TaxFingerprint(string taxNumber);
     ProtectedIdentityData Seal(Guid verification, KycIdentityData identity);
     KycIdentityData Open(Guid verification, string ciphertext);
+    string SealDetails(Guid owner, Flenta.Domain.Entities.PersonalDetails details);
+    Flenta.Domain.Entities.PersonalDetails OpenDetails(Guid owner, string ciphertext);
 }

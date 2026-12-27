@@ -25,7 +25,7 @@ public sealed class BankTransaction : Entity
         FeeMinorUnits = fee.MinorUnits;
         CreatedAt = now;
         CurrencyCode = Currency.Parse(currency);
-        Reference = $"FL-{now.UtcDateTime:yyyyMMdd}-{RandomNumberGenerator.GetInt32(1000, 10000)}";
+        Reference = $"FL-{now.UtcDateTime:yyyyMMdd}-{RandomNumberGenerator.GetInt32(10_000_000, 100_000_000)}";
     }
 
     public string? Category { get; private set; }

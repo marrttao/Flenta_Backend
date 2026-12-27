@@ -46,6 +46,27 @@ public sealed class MfaTests
         (await client.GetAsync("/api/admin/access")).EnsureSuccessStatusCode();
         Assert.Equal(1, provider.Challenges); Assert.Equal("no-store", verify.Headers.CacheControl?.ToString());
     }
+    [Theory]
+    [InlineData("GET", "/api/accounts")]
+    [InlineData("GET", "/api/cards")]
+    [InlineData("GET", "/api/kyc")]
+    [InlineData("GET", "/api/auth/sessions")]
+    [InlineData("GET", "/api/admin/overview")]
+    [InlineData("GET", "/api/admin/kyc")]
+    [InlineData("GET", "/api/admin/support")]
+    [InlineData("PUT", "/api/profile")]
+    [InlineData("PUT", "/api/auth/password")]
+    [InlineData("POST", "/api/transactions/internal")]
+    [InlineData("POST", "/api/payments")]
+    public async Task An_unverified_second_factor_closes_every_area(string method, string path)
+    {
+        using var provider = new MfaProvider(); using var host = Host(provider); using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("aal1"));
+        using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path) { Content = method == "GET" ? null : JsonContent.Create(new { }) });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("auth.mfa_required", await response.Content.ReadAsStringAsync());
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+    }
     [Fact]
     public async Task A_forged_AAL2_token_is_rejected_by_fresh_provider_validation()
     {
@@ -63,6 +84,15 @@ public sealed class MfaTests
         Assert.Equal(0, provider.Removals);
     }
     [Fact]
+    public async Task A_wrong_code_is_reported_as_an_authenticator_error()
+    {
+        using var provider = new MfaProvider(); using var host = Host(provider); using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("aal1"));
+        using var verify = await client.PostAsJsonAsync("/api/auth/mfa/verify", new { factorId = Factor, code = "654321" });
+        Assert.Equal(HttpStatusCode.BadRequest, verify.StatusCode);
+        Assert.Contains("auth.invalid_mfa_code", await verify.Content.ReadAsStringAsync());
+    }
+    [Fact]
     public async Task Corrupt_provider_factors_fail_closed()
     {
         using var provider = new MfaProvider { Corrupt = true }; using var host = Host(provider); using var client = host.CreateClient();
@@ -77,7 +107,6 @@ public sealed class MfaTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var token = request.Headers.Authorization?.Parameter;
-            Console.WriteLine($"MOCK: token='{token}'");
             if (token != Token("aal1") && token != Token("aal2")) return new(HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error_code = "invalid_jwt" }) };
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/user")) return new(HttpStatusCode.OK) { Content = JsonContent.Create(Profile(Corrupt ? "invalid" : null)) };

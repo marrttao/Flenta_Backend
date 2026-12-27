@@ -44,7 +44,7 @@ internal sealed class SupabaseAuthenticationHandler(
         catch (ApplicationFailureException exception) when (exception.Code != "auth.blocked" 
             && exception.Kind is (FailureKind.Unauthorized or FailureKind.Forbidden))
         {
-            Console.WriteLine($"AUTH FAIL: {exception.Code} / {exception.Kind} / {exception.Message}");
+            Logger.LogDebug("Session rejected: {Code}", exception.Code);
             return AuthenticateResult.Fail("Session is invalid.");
         }
     }

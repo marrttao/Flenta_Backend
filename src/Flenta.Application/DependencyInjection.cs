@@ -34,11 +34,10 @@ public static class DependencyInjection
         services.AddScoped<SavingsService>();
         services.AddScoped<PurchaseService>();
         services.AddScoped<ExchangeService>();
+        services.AddScoped<Features.Analytics.AnalyticsService>();
         services.AddScoped<KycService>();
         services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
-        services.AddScoped<KycService>();
         services.AddScoped<TelegramLinkService>();
-        services.AddScoped<IKycAccessPolicy, KycAccessPolicy>();
         services.AddScoped<TelegramUpdateHandler>();
         services.AddScoped<TelegramPasswordRecoveryService>();
         return services;

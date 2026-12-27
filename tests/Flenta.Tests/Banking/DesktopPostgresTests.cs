@@ -170,6 +170,8 @@ public sealed partial class PostgresApiTests
         (await Send(admin, $"/api/admin/kyc/{verification.Id}/reviews", body, key)).EnsureSuccessStatusCode();
         (await Send(admin, $"/api/admin/kyc/{verification.Id}/reviews", body, key)).EnsureSuccessStatusCode();
         Assert.Equal(KycStatus.PendingReview, (await db.KycVerifications.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(1, (await admin.GetFromJsonAsync<AdminKycPage>("/api/admin/kyc?status=Verified"))!.Total);
+        Assert.Equal(0, (await admin.GetFromJsonAsync<AdminKycPage>("/api/admin/kyc?status=PendingReview"))!.Total);
         Assert.Equal(1, await db.ManualReviews.CountAsync());
         var identity = await db.IdentitySnapshots.AsNoTracking().SingleAsync();
         Assert.DoesNotContain("Bob Test", identity.Ciphertext);
@@ -268,9 +270,9 @@ public sealed partial class PostgresApiTests
         public Task<AuthSession> VerifyRecoveryCodeAsync(string e, string code, CancellationToken ct) => throw new NotSupportedException();
         public Task ChangePasswordAsync(string t, string p, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task<AuthSession> RegisterPendingAsync(
-            string e, string p, string d, string f,
-            DateOnly dob, string? cp, string t,
-            CancellationToken ct) => throw new NotSupportedException();
+        public Task<RegistrationResult> RegisterPendingAsync(string email, string password, string displayName, string fullName,
+        DateOnly dateOfBirth, string? contactPhone, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<AuthSession> VerifyRegistrationCodeAsync(string email, string code, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task ResendRegistrationCodeAsync(string email, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

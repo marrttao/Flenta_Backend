@@ -12,5 +12,7 @@ public interface IIdentityProvider
     Task<AuthSession> VerifyRecoveryCodeAsync(string email, string code, CancellationToken cancellationToken);
     Task ChangePasswordAsync(string accessToken, string newPassword, CancellationToken cancellationToken);
     Task LogoutAsync(string accessToken, CancellationToken cancellationToken);
-    Task<AuthSession> RegisterPendingAsync(string email, string password, string displayName, string fullName, DateOnly dateOfBirth, string? contactPhone, string taxNumber, CancellationToken cancellationToken);
+    Task<RegistrationResult> RegisterPendingAsync(string email, string password, string displayName, string fullName, DateOnly dateOfBirth, string? contactPhone, CancellationToken cancellationToken);
+    Task<AuthSession> VerifyRegistrationCodeAsync(string email, string code, CancellationToken cancellationToken);
+    Task ResendRegistrationCodeAsync(string email, CancellationToken cancellationToken);
 }

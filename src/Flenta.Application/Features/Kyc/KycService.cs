@@ -149,24 +149,17 @@ public sealed class KycService(IKycRepository repository, IKycUnitOfWork unitOfW
     public Task<KycPersonalDetailsResponse> SavePersonalDetailsAsync(SavePersonalDetailsRequest request, CancellationToken ct)
     {
         RequireEmail();
-        var tax = Rnokpp.Parse(request.TaxNumber).Value; // валідація + нормалізація
         var now = clock.UtcNow;
+        var details = PersonalDetails.Create(request.FullName, Rnokpp.Parse(request.TaxNumber).Value, request.DocumentType,
+            request.DocumentNumber, request.DateOfIssue, request.IssuingAuthority, now);
+        var ciphertext = vault.SealDetails(user.Profile.Id, details);
         return unitOfWork.ExecuteAsync(user.Profile.Id, async token =>
         {
             var existing = await repository.GetPersonalDetailsAsync(user.Profile.Id, token);
-            if (existing is null)
-            {
-                existing = new KycPersonalDetails(user.Profile.Id, request.FullName, tax, request.DocumentType,
-                    request.DocumentNumber, request.DateOfIssue, request.IssuingAuthority, now);
-                repository.Add(existing);
-            }
-            else
-            {
-                existing.Update(request.FullName, tax, request.DocumentType, request.DocumentNumber,
-                    request.DateOfIssue, request.IssuingAuthority, now);
-            }
-            return new KycPersonalDetailsResponse(existing.FullName, existing.TaxNumber, existing.DocumentType,
-                existing.DocumentNumber, existing.DateOfIssue, existing.IssuingAuthority, existing.UpdatedAt);
+            if (existing is null) repository.Add(new KycPersonalDetails(user.Profile.Id, ciphertext, now));
+            else existing.Replace(ciphertext, now);
+            return new KycPersonalDetailsResponse(details.FullName, details.TaxNumber, details.DocumentType,
+                details.DocumentNumber, details.DateOfIssue, details.IssuingAuthority, now);
         }, ct);
     }
 }
